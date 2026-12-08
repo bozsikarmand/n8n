@@ -157,7 +157,7 @@ function makeReader(instanceId = 'inst-test'): DerivedPackageReader {
 
 describe('derivePackage', () => {
 	it('omits empty entity lists and requirements', () => {
-		expect(derivePackage(emptyInventory(), header, extractors)).toEqual({
+		expect(derivePackage(emptyInventory(), header, extractors, [])).toEqual({
 			packageFormatVersion: '1',
 			sourceN8nVersion: '1.99.0',
 			sourceId: 'inst-1',
@@ -210,6 +210,7 @@ describe('derivePackage', () => {
 			}),
 			header,
 			extractors,
+			[],
 		);
 
 		expect(manifest.projects).toEqual([{ id: 'p1', name: 'Alpha', target: 'projects/alpha-p1' }]);
@@ -254,6 +255,7 @@ describe('derivePackage', () => {
 			}),
 			header,
 			extractors,
+			[],
 		);
 
 		expect(manifest.variables).toEqual([
@@ -278,8 +280,10 @@ describe('derivePackage', () => {
 			],
 		});
 
-		expect(() => derivePackage(inventory, header, extractors)).toThrow(UserError);
-		expect(() => derivePackage(inventory, header, extractors)).toThrow('have the same id "var_1"');
+		expect(() => derivePackage(inventory, header, extractors, [])).toThrow(UserError);
+		expect(() => derivePackage(inventory, header, extractors, [])).toThrow(
+			'have the same id "var_1"',
+		);
 	});
 
 	it('uses the first credential type when the credential file is absent', () => {
@@ -302,6 +306,7 @@ describe('derivePackage', () => {
 			}),
 			header,
 			extractors,
+			[],
 		);
 
 		expect(manifest.requirements?.credentials).toEqual([
@@ -336,6 +341,7 @@ describe('derivePackage', () => {
 			}),
 			header,
 			extractors,
+			[],
 		);
 
 		expect(manifest.requirements?.credentials).toEqual([
@@ -368,6 +374,7 @@ describe('derivePackage', () => {
 			}),
 			header,
 			extractors,
+			[],
 		);
 
 		expect(manifest.requirements?.credentials).toEqual([
@@ -400,6 +407,7 @@ describe('derivePackage', () => {
 			}),
 			header,
 			extractors,
+			[],
 		);
 
 		expect(manifest.requirements?.workflows).toEqual([
@@ -420,6 +428,7 @@ describe('canonicalizeManifest', () => {
 			}),
 			header,
 			extractors,
+			[],
 		);
 		const reversed: PackageManifest = {
 			...base,
@@ -542,5 +551,198 @@ describe('DerivedPackageReader', () => {
 		expect(result?.manifest.projects).toEqual([
 			{ id: 'p1', name: 'Alpha', target: 'projects/alpha-p1' },
 		]);
+	});
+
+	describe('requirement reasons', () => {
+		const files = (extra: Record<string, unknown> = {}) =>
+			filesOf({
+				'manifest.json': { packageFormatVersion: '1' },
+				'projects/alpha-p1/project.json': { id: 'p1', name: 'Alpha' },
+				'projects/alpha-p1/workflows/root-w1/workflow.json': serializedWorkflow('w1', 'Root', {
+					nodes: [credentialNode('c1'), executeWorkflowNode('w9')],
+				}),
+				...extra,
+			});
+
+		it('adds the reason and name from reason files to missing dependencies', async () => {
+			const result = await reader.read(
+				new GitCommitPackageReader(
+					files({
+						'requirements/missing/credentials/c1/reason.json': {
+							kind: 'credential',
+							id: 'c1',
+							name: 'Stripe',
+							reason: 'confirmed-missing',
+						},
+						'requirements/missing/workflows/w9/reason.json': {
+							kind: 'workflow',
+							id: 'w9',
+							name: 'Sub',
+							reason: 'missing-on-source',
+						},
+					}),
+				),
+			);
+
+			expect(result?.manifest.requirements?.credentials).toEqual([
+				expect.objectContaining({ id: 'c1', name: 'Stripe', reason: 'confirmed-missing' }),
+			]);
+			expect(result?.manifest.requirements?.workflows).toEqual([
+				expect.objectContaining({ id: 'w9', name: 'Sub', reason: 'missing-on-source' }),
+			]);
+		});
+
+		it('ignores a reason for a dependency that the package holds', async () => {
+			const result = await reader.read(
+				new GitCommitPackageReader(
+					files({
+						'credentials/stripe-c1/credential.json': {
+							id: 'c1',
+							name: 'Stripe',
+							type: 'githubApi',
+						},
+						'requirements/missing/credentials/c1/reason.json': {
+							kind: 'credential',
+							id: 'c1',
+							reason: 'confirmed-missing',
+						},
+					}),
+				),
+			);
+
+			expect(result?.manifest.requirements?.credentials?.[0]).not.toHaveProperty('reason');
+		});
+
+		it('uses the reasons in manifest.json when the branch has no reason files', async () => {
+			const result = await reader.read(
+				new GitCommitPackageReader(
+					files({
+						'manifest.json': {
+							packageFormatVersion: '1',
+							requirements: {
+								credentials: [
+									{
+										id: 'c1',
+										name: 'Stripe',
+										type: 'githubApi',
+										reason: 'confirmed-missing',
+										usedBy: [{ kind: 'workflow', id: 'w1' }],
+									},
+								],
+							},
+						},
+					}),
+				),
+			);
+
+			expect(result?.manifest.requirements?.credentials).toEqual([
+				expect.objectContaining({ id: 'c1', name: 'Stripe', reason: 'confirmed-missing' }),
+			]);
+		});
+
+		it('ignores the reasons in manifest.json when the branch has reason files', async () => {
+			const result = await reader.read(
+				new GitCommitPackageReader(
+					files({
+						'manifest.json': {
+							packageFormatVersion: '1',
+							requirements: {
+								credentials: [{ id: 'c1', name: 'Old', reason: 'missing-on-source' }],
+							},
+						},
+						'requirements/missing/workflows/w9/reason.json': {
+							kind: 'workflow',
+							id: 'w9',
+							reason: 'confirmed-missing',
+						},
+					}),
+				),
+			);
+
+			expect(result?.manifest.requirements?.credentials?.[0]).not.toHaveProperty('reason');
+			expect(result?.manifest.requirements?.workflows?.[0]).toHaveProperty(
+				'reason',
+				'confirmed-missing',
+			);
+		});
+
+		it('throws a UserError for a reason file that is not valid', async () => {
+			const read = reader.read(
+				new GitCommitPackageReader(
+					files({
+						'requirements/missing/credentials/c1/reason.json': { kind: 'credential', id: 'c1' },
+					}),
+				),
+			);
+
+			await expect(read).rejects.toThrow(UserError);
+			await expect(read).rejects.toThrow(
+				'requirements/missing/credentials/c1/reason.json failed schema validation',
+			);
+		});
+	});
+
+	describe('cache', () => {
+		const files = () =>
+			filesOf({
+				'manifest.json': { packageFormatVersion: '1' },
+				'projects/alpha-p1/project.json': { id: 'p1', name: 'Alpha' },
+			});
+
+		it('reads a source once for one cache key and returns a frozen package', async () => {
+			const first = new GitCommitPackageReader(files());
+			const listEntries = vi.spyOn(first, 'listEntries');
+
+			const a = await reader.read(first, { cacheKey: 'sha-1:package' });
+			const b = await reader.read(new GitCommitPackageReader(new Map()), {
+				cacheKey: 'sha-1:package',
+			});
+
+			expect(b).toBe(a);
+			expect(listEntries).toHaveBeenCalled();
+			listEntries.mockClear();
+			await reader.read(first, { cacheKey: 'sha-1:package' });
+			expect(listEntries).not.toHaveBeenCalled();
+			expect(Object.isFrozen(a?.manifest.projects)).toBe(true);
+		});
+
+		it('caches a source without a package', async () => {
+			await reader.read(new GitCommitPackageReader(new Map()), { cacheKey: 'sha-2:package' });
+
+			expect(
+				await reader.read(new GitCommitPackageReader(files()), { cacheKey: 'sha-2:package' }),
+			).toBeNull();
+		});
+
+		it('reads the source again without a cache key', async () => {
+			const a = await reader.read(new GitCommitPackageReader(files()));
+			const b = await reader.read(new GitCommitPackageReader(files()));
+
+			expect(b).not.toBe(a);
+			expect(Object.isFrozen(a?.manifest)).toBe(false);
+		});
+	});
+
+	it('throws a UserError that names the file for a workflow nested too deeply', async () => {
+		// JSON.stringify overflows at this depth too, so build the file text directly.
+		const depth = 20_000;
+		const parameters = `${'{"nested":'.repeat(depth)}"={{ $vars.deep }}"${'}'.repeat(depth)}`;
+		const node = `{"id":"deep","name":"Deep","type":"n8n-nodes-base.set","typeVersion":1,"position":[0,0],"parameters":${parameters}}`;
+		const workflow = `{"id":"w1","name":"Deep","nodes":[${node}],"connections":{},"parentFolderId":null,"isArchived":false}`;
+
+		const read = reader.read(
+			new GitCommitPackageReader(
+				filesOf({
+					'manifest.json': { packageFormatVersion: '1' },
+					'projects/alpha-p1/project.json': { id: 'p1', name: 'Alpha' },
+					'projects/alpha-p1/workflows/deep-w1/workflow.json': workflow,
+				}),
+			),
+		);
+
+		await expect(read).rejects.toThrow(UserError);
+		await expect(read).rejects.toThrow(
+			'projects/alpha-p1/workflows/deep-w1/workflow.json is nested too deeply',
+		);
 	});
 });

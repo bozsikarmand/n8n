@@ -65,6 +65,7 @@ import { crossProjectMoves, describePromotedMoves } from './cross-project-moves'
 import { GIT_DEFAULT_COMMIT_EMAIL, GIT_DEFAULT_COMMIT_NAME, PACKAGE_SUBFOLDER } from './constants';
 import { readLeftoverManifest } from './import-manifest-bridge';
 import { markRequirementRows } from './promote-dependency-check';
+import { writeRequirementReasons } from './requirement-reasons';
 import {
 	appendMissingDependencies,
 	buildInstancePromotionCommitMessage,
@@ -327,6 +328,7 @@ export class PromotionsService {
 			if (manifest !== exportResult.manifest) {
 				await writeFile(path.join(stagingFolder, MANIFEST_FILE), formatEntityFile(manifest));
 			}
+			await writeRequirementReasons(stagingFolder, manifest);
 
 			// The lease can expire during the long export. Check before the package changes,
 			// because another operation can own the folder after that.

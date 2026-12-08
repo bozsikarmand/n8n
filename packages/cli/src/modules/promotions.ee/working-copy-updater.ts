@@ -15,6 +15,7 @@ import type { ManifestEntry, PackageManifest } from '@/modules/n8n-packages/spec
 import { containerMoves, isUnder, projectHolding, staleWorkflowTargets } from './branch-placement';
 import type { BranchLayout, ContainerMove } from './branch-placement';
 import { writeImportManifest } from './import-manifest-bridge';
+import { writeRequirementReasons } from './requirement-reasons';
 import { PromotionsWorkflowsMovedCrossProjectError } from './promotions-selective-push.error';
 
 const selectivePushOptionsSchema = z.object({
@@ -463,6 +464,7 @@ export class WorkingCopyUpdater {
 			await this.relocateBranchContainers(workFolder, moves);
 
 			await this.overlayDirectory(stagingFolder, workFolder, outOfScopeInStaging);
+			await writeRequirementReasons(workFolder, staging);
 			await writeImportManifest({
 				exportFolder: workFolder,
 				staging,

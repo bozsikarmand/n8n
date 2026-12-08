@@ -39,6 +39,7 @@ import { PromotionChangeService } from '../promotion-change.service';
 import { PromotionSettingsService } from '../promotion-settings.service';
 import { PromotionWorkingDirectoryService } from '../promotion-working-directory.service';
 import { PromotionsService } from '../promotions.service';
+import { requirementReasonPath, type RequirementReasonKind } from '../requirement-reasons';
 import { createFixtureGit } from './utils/git-remote-fixture';
 import {
 	createProjectEnvironment,
@@ -138,6 +139,14 @@ async function headCommitMessage(remoteUrl: string): Promise<string> {
 
 async function branchFile(remoteUrl: string, filePath: string): Promise<string> {
 	return await createFixtureGit(remoteUrl).raw(['show', `main:${filePath}`]);
+}
+
+async function branchReason(
+	remoteUrl: string,
+	kind: RequirementReasonKind,
+	id: string,
+): Promise<unknown> {
+	return jsonParse(await branchFile(remoteUrl, `n8n/${requirementReasonPath(kind, id)}`));
 }
 
 type RawRow = { id: string; reason?: string; usedBy: object[] };
@@ -310,7 +319,10 @@ describe('Missing dependencies of a project Promote', () => {
 		expect(byId(manifest.credentials, ownCredential.id)?.target).toMatch(
 			/^projects\/.+\/credentials\//,
 		);
-		expect(reviewedTree).not.toContain(credential.id);
+		// Only the reason file names the credential of Beta. The branch holds no credential file for it.
+		expect(reviewedTree).not.toMatch(
+			new RegExp(`credentials/[^/\\s]*${credential.id}/credential\\.json`),
+		);
 		// Only the rows of the confirmed entries say why the package does not hold them.
 		expect(manifest.requirements?.credentials).toHaveLength(2);
 		expect(byId(manifest.requirements?.credentials, credential.id)?.reason).toBe(
@@ -326,6 +338,16 @@ describe('Missing dependencies of a project Promote', () => {
 		const ownSubWorkflowRow = byId(manifest.requirements?.workflows, ownSubWorkflow.id);
 		expect(ownSubWorkflowRow).toMatchObject({ id: ownSubWorkflow.id });
 		expect(ownSubWorkflowRow).not.toHaveProperty('reason');
+		// The branch holds a reason file for each confirmed entry, and none for the others.
+		expect(await branchReason(direct.remoteUrl, 'credential', credential.id)).toMatchObject({
+			kind: 'credential',
+			id: credential.id,
+			reason: 'confirmed-missing',
+		});
+		expect(await branchReason(direct.remoteUrl, 'workflow', subWorkflow.id)).toMatchObject({
+			reason: 'confirmed-missing',
+		});
+		expect(reviewedTree).not.toContain(requirementReasonPath('credential', ownCredential.id));
 		expectNoTraceOf(beta, manifest, await headCommitMessage(direct.remoteUrl));
 	}, 60_000);
 
@@ -784,6 +806,15 @@ describe('Missing dependencies of an instance Promote', () => {
 		expect(manifest.requirements?.workflows).toEqual([
 			expect.objectContaining({ id: personalSubWorkflow.id, reason: 'confirmed-missing' }),
 		]);
+		expect(await branchReason(remoteUrl, 'credential', personalCredential.id)).toEqual({
+			kind: 'credential',
+			id: personalCredential.id,
+			name: personalCredential.name,
+			reason: 'confirmed-missing',
+		});
+		expect(await branchReason(remoteUrl, 'workflow', personalSubWorkflow.id)).toMatchObject({
+			reason: 'confirmed-missing',
+		});
 		const message = await headCommitMessage(remoteUrl);
 		expect(message).toContain(
 			[

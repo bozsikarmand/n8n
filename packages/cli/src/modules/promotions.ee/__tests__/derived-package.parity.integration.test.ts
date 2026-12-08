@@ -40,6 +40,8 @@ import {
 import { canonicalizeManifest, DerivedPackageReader } from '../derived-package';
 import { GitCommitPackageReader } from '../git-commit-package-reader';
 import { instancePromotionExportRequest } from '../instance-package';
+import { markRequirementRows, type PromoteDependencyCheck } from '../promote-dependency-check';
+import { writeRequirementReasons } from '../requirement-reasons';
 
 async function collectFiles(root: string): Promise<Map<string, Buffer>> {
 	const files = new Map<string, Buffer>();
@@ -78,9 +80,9 @@ function idsInFiles(files: Map<string, Buffer>, fileName: string): Set<string> {
 }
 
 /**
- * The accepted known gap: without an entity file the reader cannot know a name.
- * Credentials fall back to the id. Workflows get no name, also when the exporter
- * could read the name of a workflow outside the package.
+ * The accepted known gap: without an entity file or a reason file the reader cannot know a
+ * name. Credentials fall back to the id. Workflows get no name, also when the exporter could
+ * read the name of a workflow outside the package. A row with a reason keeps its name.
  */
 function applyNamedNameException(
 	manifest: PackageManifest,
@@ -92,12 +94,12 @@ function applyNamedNameException(
 	const workflowIds: string[] = [];
 
 	const credentials = manifest.requirements?.credentials?.map((row) => {
-		if (credentialFileIds.has(row.id)) return row;
+		if (credentialFileIds.has(row.id) || row.reason) return row;
 		credentialIds.push(row.id);
 		return { ...row, name: row.id };
 	});
 	const workflows = manifest.requirements?.workflows?.map((row) => {
-		if (workflowFileIds.has(row.id)) return row;
+		if (workflowFileIds.has(row.id) || row.reason) return row;
 		workflowIds.push(row.id);
 		const { name: _name, ...rest } = row;
 		return rest;
@@ -160,6 +162,8 @@ describe('DerivedPackageReader parity with Promote export', () => {
 	async function deriveFromExport(options: {
 		projectIds: string[];
 		credentialIds: string[];
+		/** The Promote dependency check, so the export carries reasons as a Promote writes them. */
+		check?: PromoteDependencyCheck;
 	}): Promise<{
 		derived: PackageManifest;
 		expected: PackageManifest;
@@ -177,6 +181,10 @@ describe('DerivedPackageReader parity with Promote export', () => {
 				}),
 				{ targetDir },
 			);
+			const exported = options.check
+				? markRequirementRows(exportResult.manifest, options.check)
+				: exportResult.manifest;
+			await writeRequirementReasons(targetDir, exported);
 			const files = await collectFiles(targetDir);
 			files.set('manifest.json', Buffer.from(JSON.stringify({ packageFormatVersion: '1' })));
 
@@ -190,7 +198,7 @@ describe('DerivedPackageReader parity with Promote export', () => {
 			expect(derived.manifest.sourceId).toBe(Container.get(InstanceSettings).instanceId);
 
 			const { expected, credentialIds, workflowIds } = applyNamedNameException(
-				canonicalizeManifest(exportResult.manifest),
+				canonicalizeManifest(exported),
 				files,
 			);
 
@@ -441,6 +449,41 @@ describe('DerivedPackageReader parity with Promote export', () => {
 			expect.objectContaining({ id: personalWorkflow.id }),
 		]);
 		expect(derived.requirements?.workflows?.[0]).not.toHaveProperty('name');
+		expect(derived).toEqual(expected);
+	});
+
+	it('keeps the reason and name of a confirmed credential and a sub-workflow missing on source', async () => {
+		const other = await createTeamProject('Other', owner);
+		const credential = await saveCredential(
+			{ ...randomCredentialPayload(), name: 'Other GitHub' },
+			{ project: other, role: 'credential:owner' },
+		);
+		await buildWorkflowReferencingCredential({ name: 'Caller', project, credential });
+		await buildWorkflowCallingSubWorkflow({
+			name: 'Broken caller',
+			project,
+			subWorkflowId: 'deleted-sub',
+		});
+
+		const { derived, expected } = await deriveFromExport({
+			projectIds: [project.id],
+			credentialIds: [],
+			check: {
+				missingDependencies: [{ kind: 'credential', id: credential.id }],
+				warnings: [{ kind: 'workflow', code: 'missing-on-source', id: 'deleted-sub' }],
+			} as PromoteDependencyCheck,
+		});
+
+		expect(derived.requirements?.credentials).toEqual([
+			expect.objectContaining({
+				id: credential.id,
+				name: 'Other GitHub',
+				reason: 'confirmed-missing',
+			}),
+		]);
+		expect(derived.requirements?.workflows).toEqual([
+			expect.objectContaining({ id: 'deleted-sub', reason: 'missing-on-source' }),
+		]);
 		expect(derived).toEqual(expected);
 	});
 

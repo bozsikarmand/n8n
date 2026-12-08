@@ -1,6 +1,8 @@
 import { getN8nVersion } from '@n8n/backend-common';
 import { Service } from '@n8n/di';
 import { UserError } from '@n8n/errors';
+import { deepFreeze } from '@n8n/utils/object/deep-freeze';
+import { LRUCache } from 'lru-cache';
 import { InstanceSettings } from 'n8n-core';
 import { jsonParse } from 'n8n-workflow';
 import path from 'node:path';
@@ -38,6 +40,13 @@ import type {
 	PackageVariableRequirement,
 	PackageWorkflowRequirement,
 } from '@/modules/n8n-packages/spec/requirements.schema';
+
+import {
+	legacyRequirementReasons,
+	readRequirementReasons,
+	requirementReasonKey,
+	type RequirementReason,
+} from './requirement-reasons';
 
 export interface DerivedPackageHeader {
 	packageFormatVersion: '1';
@@ -156,9 +165,31 @@ export function canonicalizeManifest(manifest: PackageManifest): PackageManifest
 	return { ...manifest, ...lists };
 }
 
+/**
+ * Runs an extractor on each workflow. Extractors walk node parameters recursively, so a very
+ * deep workflow overflows the stack. Name the file instead of a bare `RangeError`.
+ */
+function extractFromWorkflows<T>(
+	workflows: PackageDirectoryInventory['workflows'],
+	extract: (workflow: PackageDirectoryInventory['workflows'][number]) => T[],
+): T[] {
+	return workflows.flatMap((workflow) => {
+		try {
+			return extract(workflow);
+		} catch (cause) {
+			if (!(cause instanceof RangeError)) throw cause;
+			throw new UserError(
+				`Package workflow file at ${workflow.path} is nested too deeply to read.`,
+				{ cause },
+			);
+		}
+	});
+}
+
 function deriveRequirements(
 	inventory: PackageDirectoryInventory,
 	extractors: RequirementExtractors,
+	reasons: RequirementReason[],
 ): PackageRequirements | undefined {
 	const credentialsById = new Map(
 		inventory.credentials.map(({ credential }) => [credential.id, credential]),
@@ -168,8 +199,12 @@ function deriveRequirements(
 	);
 	const workflowsById = new Map(inventory.workflows.map((workflow) => [workflow.id, workflow]));
 	const tagsById = new Map(inventory.tags.map(({ tag }) => [tag.id, tag]));
+	const reasonsByKey = new Map(reasons.map((reason) => [requirementReasonKey(reason), reason]));
+	// A reason applies only while the package does not hold the dependency.
+	const reasonOf = (kind: RequirementReason['kind'], id: string, packaged: boolean) =>
+		packaged ? undefined : reasonsByKey.get(requirementReasonKey({ kind, id }));
 
-	const credentialExtracted = inventory.workflows.flatMap((workflow) =>
+	const credentialExtracted = extractFromWorkflows(inventory.workflows, (workflow) =>
 		extractors.credential.extractFromWorkflow({
 			id: workflow.id,
 			nodes: workflow.content.nodes,
@@ -184,15 +219,17 @@ function deriveRequirements(
 		...groupRequirementUsage(credentialExtracted, ({ credentialId }) => credentialId),
 	].map(([id, { usedBy }]) => {
 		const file = credentialsById.get(id);
+		const missing = reasonOf('credential', id, file !== undefined);
 		return {
 			id,
-			name: file?.name ?? id,
+			name: file?.name ?? missing?.name ?? id,
 			type: file?.type ?? credentialTypeById.get(id),
+			...(missing ? { reason: missing.reason } : {}),
 			usedBy,
 		};
 	});
 
-	const dataTableExtracted = inventory.workflows.flatMap((workflow) =>
+	const dataTableExtracted = extractFromWorkflows(inventory.workflows, (workflow) =>
 		extractors.dataTable.extract({ id: workflow.id, nodes: workflow.content.nodes }),
 	);
 	const dataTables: PackageDataTableRequirement[] = [
@@ -203,7 +240,7 @@ function deriveRequirements(
 		usedBy,
 	}));
 
-	const variableExtracted = inventory.workflows.flatMap((workflow) =>
+	const variableExtracted = extractFromWorkflows(inventory.workflows, (workflow) =>
 		extractors.variable.extract({
 			id: workflow.id,
 			nodes: workflow.content.nodes,
@@ -214,7 +251,7 @@ function deriveRequirements(
 		...groupRequirementUsage(variableExtracted, ({ variableName }) => variableName),
 	].map(([name, { usedBy }]) => ({ name, usedBy }));
 
-	const workflowExtracted = inventory.workflows.flatMap((workflow) =>
+	const workflowExtracted = extractFromWorkflows(inventory.workflows, (workflow) =>
 		extractWorkflowRequirements({
 			id: workflow.id,
 			nodes: workflow.content.nodes,
@@ -225,9 +262,12 @@ function deriveRequirements(
 		...groupRequirementUsage(workflowExtracted, ({ referencedWorkflowId }) => referencedWorkflowId),
 	].map(([id, { usedBy }]) => {
 		const packaged = workflowsById.get(id);
+		const missing = reasonOf('workflow', id, packaged !== undefined);
+		const name = packaged?.name ?? missing?.name;
 		return {
 			id,
-			...(packaged ? { name: packaged.name } : {}),
+			...(name !== undefined ? { name } : {}),
+			...(missing ? { reason: missing.reason } : {}),
 			usedBy,
 		};
 	});
@@ -267,6 +307,7 @@ export function derivePackage(
 	inventory: PackageDirectoryInventory,
 	header: DerivedPackageHeader,
 	extractors: RequirementExtractors,
+	reasons: RequirementReason[],
 ): PackageManifest {
 	assertUniqueVariableIds(inventory);
 
@@ -325,7 +366,7 @@ export function derivePackage(
 		})),
 	);
 
-	const requirements = deriveRequirements(inventory, extractors);
+	const requirements = deriveRequirements(inventory, extractors, reasons);
 	const manifest = {
 		packageFormatVersion: header.packageFormatVersion,
 		sourceN8nVersion: header.sourceN8nVersion,
@@ -343,8 +384,22 @@ export function derivePackage(
 	return packageManifestSchema.parse(canonicalizeManifest(manifest));
 }
 
+/** A derived package that the reader can share between calls. Callers must not change it. */
+export type DerivedPackage = Readonly<{
+	inventory: PackageDirectoryInventory;
+	manifest: PackageManifest;
+}>;
+
+/** Enough for the baseline and head of a few open reviews and the current Apply. */
+const CACHE_SIZE = 16;
+
 @Service()
 export class DerivedPackageReader {
+	/** `null` is a source without a package. The wrapper keeps it apart from a miss. */
+	private readonly cache = new LRUCache<string, { value: DerivedPackage | null }>({
+		max: CACHE_SIZE,
+	});
+
 	constructor(
 		private readonly inventoryReader: PackageDirectoryInventoryReader,
 		private readonly instanceSettings: InstanceSettings,
@@ -356,10 +411,25 @@ export class DerivedPackageReader {
 
 	/**
 	 * `sourceId` is the instance that reads the branch, not the one that exported it.
+	 *
+	 * Pass a `cacheKey` only for content that cannot change, such as a commit SHA and the
+	 * package directory. The result is then deep-frozen and shared with later calls.
 	 */
 	async read(
 		source: PackageFileSource,
-	): Promise<{ inventory: PackageDirectoryInventory; manifest: PackageManifest } | null> {
+		options: { cacheKey?: string } = {},
+	): Promise<DerivedPackage | null> {
+		const { cacheKey } = options;
+		if (cacheKey === undefined) return await this.readUncached(source);
+
+		const cached = this.cache.get(cacheKey);
+		if (cached) return cached.value;
+		const value = deepFreeze(await this.readUncached(source));
+		this.cache.set(cacheKey, { value });
+		return value;
+	}
+
+	private async readUncached(source: PackageFileSource): Promise<DerivedPackage | null> {
 		const entries = await source.listEntries();
 
 		if (!entries.includes(MANIFEST_FILE)) {
@@ -392,6 +462,9 @@ export class DerivedPackageReader {
 		}
 
 		const inventory = await this.inventoryReader.read(source, { includeTags: true });
+		const reasonFiles = await readRequirementReasons(source);
+		// A branch from before the reason files keeps its reasons in the manifest only.
+		const reasons = reasonFiles.length > 0 ? reasonFiles : legacyRequirementReasons(wire);
 		const header: DerivedPackageHeader = {
 			packageFormatVersion: FORMAT_VERSION,
 			sourceN8nVersion: getN8nVersion(),
@@ -400,12 +473,17 @@ export class DerivedPackageReader {
 
 		let manifest: PackageManifest;
 		try {
-			manifest = derivePackage(inventory, header, {
-				credential: this.credentialExtractor,
-				dataTable: this.dataTableExtractor,
-				variable: this.variableExtractor,
-				tag: this.tagExtractor,
-			});
+			manifest = derivePackage(
+				inventory,
+				header,
+				{
+					credential: this.credentialExtractor,
+					dataTable: this.dataTableExtractor,
+					variable: this.variableExtractor,
+					tag: this.tagExtractor,
+				},
+				reasons,
+			);
 		} catch (cause) {
 			// The entity schemas are looser than the manifest schema, for example a node
 			// credential with an empty type key passes `workflow.json` but not the requirement row.
