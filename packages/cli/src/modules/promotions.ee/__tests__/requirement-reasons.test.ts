@@ -114,6 +114,21 @@ describe('requirement reasons', () => {
 		expect(await reasonFiles()).toEqual([]);
 	});
 
+	it('removes the file of a dependency that the package now holds', async () => {
+		await sync(manifestWith({ credentials: [credential('c1', 'confirmed-missing')] }));
+
+		// Another project promoted the credential. This Promote did not check its row.
+		await sync(
+			{
+				...manifestWith({ credentials: [credential('c1')] }),
+				credentials: [{ id: 'c1', name: 'Name c1', target: 'credentials/name-c1' }],
+			},
+			manifestWith({}),
+		);
+
+		expect(await reasonFiles()).toEqual([]);
+	});
+
 	it('writes a file for a manifest reason on a branch from before the reason files', async () => {
 		await sync(
 			manifestWith({ credentials: [credential('c1', 'confirmed-missing'), credential('c2')] }),

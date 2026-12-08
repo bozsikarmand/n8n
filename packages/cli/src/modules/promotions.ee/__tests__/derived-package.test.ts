@@ -21,6 +21,7 @@ import {
 	canonicalizeManifest,
 	DerivedPackageReader,
 	derivePackage,
+	freezeDerivedPackage,
 	type DerivedPackageHeader,
 	type RequirementExtractors,
 } from '../derived-package';
@@ -640,7 +641,7 @@ describe('DerivedPackageReader', () => {
 			]);
 		});
 
-		it('ignores the reasons in manifest.json when the branch has reason files', async () => {
+		it('takes a reason file over manifest.json, and the manifest for a row without a file', async () => {
 			const result = await reader.read(
 				new GitCommitPackageReader(
 					files({
@@ -648,6 +649,7 @@ describe('DerivedPackageReader', () => {
 							packageFormatVersion: '1',
 							requirements: {
 								credentials: [{ id: 'c1', name: 'Old', reason: 'missing-on-source' }],
+								workflows: [{ id: 'w9', name: 'Old sub', reason: 'missing-on-source' }],
 							},
 						},
 						'requirements/missing/workflows/w9/reason.json': {
@@ -659,11 +661,14 @@ describe('DerivedPackageReader', () => {
 				),
 			);
 
-			expect(result?.manifest.requirements?.credentials?.[0]).not.toHaveProperty('reason');
+			expect(result?.manifest.requirements?.credentials).toEqual([
+				expect.objectContaining({ id: 'c1', name: 'Old', reason: 'missing-on-source' }),
+			]);
 			expect(result?.manifest.requirements?.workflows?.[0]).toHaveProperty(
 				'reason',
 				'confirmed-missing',
 			);
+			expect(result?.manifest.requirements?.workflows?.[0]).not.toHaveProperty('name');
 		});
 
 		it('throws a UserError for a reason file that is not valid', async () => {
@@ -744,5 +749,39 @@ describe('DerivedPackageReader', () => {
 		await expect(read).rejects.toThrow(
 			'projects/alpha-p1/workflows/deep-w1/workflow.json is nested too deeply',
 		);
+	});
+});
+
+describe('freezeDerivedPackage', () => {
+	it('freezes the inventory and the manifest', () => {
+		const inventory = emptyInventory({
+			workflows: [inventoryWorkflow({ id: 'w1', name: 'A', path: 'projects/p/workflows/a-w1' })],
+		});
+		const frozen = freezeDerivedPackage({
+			inventory,
+			manifest: derivePackage(inventory, header, extractors, []),
+		});
+
+		expect(Object.isFrozen(frozen?.inventory.workflows[0]?.content.nodes)).toBe(true);
+		expect(Object.isFrozen(frozen?.inventory.projects)).toBe(true);
+		expect(Object.isFrozen(frozen?.manifest.workflows)).toBe(true);
+	});
+
+	it('throws a UserError that names the file for a workflow too deep to freeze', () => {
+		let value: Record<string, unknown> = {};
+		for (let depth = 0; depth < 200_000; depth++) value = { nested: value };
+		const workflow = inventoryWorkflow({
+			id: 'w1',
+			name: 'Deep',
+			path: 'projects/p/workflows/deep-w1/workflow.json',
+		});
+		workflow.content.settings = value;
+
+		expect(() =>
+			freezeDerivedPackage({
+				inventory: emptyInventory({ workflows: [workflow] }),
+				manifest: { packageFormatVersion: '1', sourceN8nVersion: '1', sourceId: 'i' },
+			}),
+		).toThrow('projects/p/workflows/deep-w1/workflow.json is nested too deeply');
 	});
 });

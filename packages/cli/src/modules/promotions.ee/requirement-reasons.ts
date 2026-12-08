@@ -78,6 +78,8 @@ function reasonFileOf(kind: RequirementReasonKind, row: ReasonRow): RequirementR
  * - `decided` holds the rows that this Promote checked. Their reason, or no reason, wins.
  * - For any other listed row, an existing file wins over the reason in `listed`. The manifest
  *   reason only fills in a file for a branch from before the reason files.
+ * - A dependency that the package holds has no reason, so its file goes. A later Promote that
+ *   misses it again must check it again.
  */
 export async function writeRequirementReasons(
 	packageFolder: string,
@@ -87,10 +89,15 @@ export async function writeRequirementReasons(
 		reasonsOf(decided).map(({ kind, row }) => [requirementReasonKey({ kind, id: row.id }), row]),
 	);
 	const existing = await readReasonFolder(packageFolder);
+	const packaged = new Set([
+		...(listed.credentials ?? []).map(({ id }) => requirementReasonKey({ kind: 'credential', id })),
+		...(listed.workflows ?? []).map(({ id }) => requirementReasonKey({ kind: 'workflow', id })),
+	]);
 
 	const keep = new Set<string>();
 	for (const { kind, row } of reasonsOf(listed)) {
 		const key = requirementReasonKey({ kind, id: row.id });
+		if (packaged.has(key)) continue;
 		const decidedRow = decidedByKey.get(key);
 		const content = decidedRow
 			? reasonFileOf(kind, decidedRow)

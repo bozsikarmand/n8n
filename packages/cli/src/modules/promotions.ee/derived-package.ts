@@ -165,6 +165,12 @@ export function canonicalizeManifest(manifest: PackageManifest): PackageManifest
 	return { ...manifest, ...lists };
 }
 
+function nestedTooDeeply(filePath: string, cause: RangeError): UserError {
+	return new UserError(`Package workflow file at ${filePath} is nested too deeply to read.`, {
+		cause,
+	});
+}
+
 /**
  * Runs an extractor on each workflow. Extractors walk node parameters recursively, so a very
  * deep workflow overflows the stack. Name the file instead of a bare `RangeError`.
@@ -178,10 +184,7 @@ function extractFromWorkflows<T>(
 			return extract(workflow);
 		} catch (cause) {
 			if (!(cause instanceof RangeError)) throw cause;
-			throw new UserError(
-				`Package workflow file at ${workflow.path} is nested too deeply to read.`,
-				{ cause },
-			);
+			throw nestedTooDeeply(workflow.path, cause);
 		}
 	});
 }
@@ -391,13 +394,67 @@ export type DerivedPackage = Readonly<{
 }>;
 
 /** Enough for the baseline and head of a few open reviews and the current Apply. */
-const CACHE_SIZE = 16;
+const CACHE_ENTRIES = 16;
+
+/**
+ * The parsed package takes a few times the bytes of its files. This bound on file bytes keeps
+ * the cache to a few hundred MB. A larger package is read again on each call.
+ */
+const CACHE_MAX_SOURCE_BYTES = 128 * 1024 * 1024;
+
+/** Counts the bytes that a read takes from its source, so the cache can weigh the result. */
+function countingSource(source: PackageFileSource): {
+	source: PackageFileSource;
+	bytes: () => number;
+} {
+	let bytes = 0;
+	return {
+		source: {
+			listEntries: async () => await source.listEntries(),
+			readFile: async (entryPath) => {
+				const content = await source.readFile(entryPath);
+				bytes += content.byteLength;
+				return content;
+			},
+		},
+		bytes: () => bytes,
+	};
+}
+
+/**
+ * Freezes a derived package so callers cannot change a shared result. Each workflow is frozen
+ * on its own, so a workflow nested too deeply to freeze gets an error that names its file.
+ */
+export function freezeDerivedPackage(value: DerivedPackage | null): DerivedPackage | null {
+	if (value === null) return null;
+	const { inventory, manifest } = value;
+	for (const workflow of inventory.workflows) {
+		try {
+			deepFreeze(workflow);
+		} catch (cause) {
+			if (!(cause instanceof RangeError)) throw cause;
+			throw nestedTooDeeply(workflow.path, cause);
+		}
+	}
+	Object.freeze(inventory.workflows);
+	const { workflows: _frozen, ...rest } = inventory;
+	deepFreeze(rest);
+	deepFreeze(manifest);
+	Object.freeze(inventory);
+	return Object.freeze(value);
+}
 
 @Service()
 export class DerivedPackageReader {
-	/** `null` is a source without a package. The wrapper keeps it apart from a miss. */
-	private readonly cache = new LRUCache<string, { value: DerivedPackage | null }>({
-		max: CACHE_SIZE,
+	/**
+	 * `null` is a source without a package. The wrapper keeps it apart from a miss. A cached
+	 * inventory keeps the credential data that the credential types allowed when it was read.
+	 * A type that is missing then keeps less data, and every value comes from the branch.
+	 */
+	private readonly cache = new LRUCache<string, { value: DerivedPackage | null; bytes: number }>({
+		max: CACHE_ENTRIES,
+		maxSize: CACHE_MAX_SOURCE_BYTES,
+		sizeCalculation: ({ bytes }) => Math.max(bytes, 1),
 	});
 
 	constructor(
@@ -424,8 +481,10 @@ export class DerivedPackageReader {
 
 		const cached = this.cache.get(cacheKey);
 		if (cached) return cached.value;
-		const value = deepFreeze(await this.readUncached(source));
-		this.cache.set(cacheKey, { value });
+		const counted = countingSource(source);
+		const value = freezeDerivedPackage(await this.readUncached(counted.source));
+		// A result above `maxSize` is not stored.
+		this.cache.set(cacheKey, { value, bytes: counted.bytes() });
 		return value;
 	}
 
@@ -462,9 +521,15 @@ export class DerivedPackageReader {
 		}
 
 		const inventory = await this.inventoryReader.read(source, { includeTags: true });
-		const reasonFiles = await readRequirementReasons(source);
-		// A branch from before the reason files keeps its reasons in the manifest only.
-		const reasons = reasonFiles.length > 0 ? reasonFiles : legacyRequirementReasons(wire);
+		// A reason file wins. A row without one keeps the reason in manifest.json, as on a branch
+		// from before the reason files. Promote writes the same rule, so a later push changes nothing.
+		const reasons = [
+			...new Map(
+				[...legacyRequirementReasons(wire), ...(await readRequirementReasons(source))].map(
+					(reason) => [requirementReasonKey(reason), reason],
+				),
+			).values(),
+		];
 		const header: DerivedPackageHeader = {
 			packageFormatVersion: FORMAT_VERSION,
 			sourceN8nVersion: getN8nVersion(),
