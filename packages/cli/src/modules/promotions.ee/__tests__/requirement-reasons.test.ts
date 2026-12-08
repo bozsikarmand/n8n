@@ -9,7 +9,7 @@ import { GitCommitPackageReader } from '../git-commit-package-reader';
 import {
 	legacyRequirementReasons,
 	readRequirementReasons,
-	requirementReasonPath,
+	missingDependencyPath,
 	writeRequirementReasons,
 } from '../requirement-reasons';
 
@@ -65,8 +65,8 @@ describe('requirement reasons', () => {
 		);
 
 		expect([...(await filesUnder(folder)).keys()].sort()).toEqual([
-			'requirements/missing/credentials/c1/reason.json',
-			'requirements/missing/workflows/w9/reason.json',
+			'credentials/stripe-c1/missing.json',
+			'workflows/workflow-w9/missing.json',
 		]);
 		expect(await reasonFiles()).toEqual([
 			{ kind: 'credential', id: 'c1', name: 'Stripe', reason: 'confirmed-missing' },
@@ -83,9 +83,19 @@ describe('requirement reasons', () => {
 
 		await sync(manifestWith({ credentials: [credential('c2', 'confirmed-missing')] }));
 
-		expect([...(await filesUnder(folder)).keys()]).toEqual([
-			'requirements/missing/credentials/c2/reason.json',
-		]);
+		expect([...(await filesUnder(folder)).keys()]).toEqual(['credentials/name-c2-c2/missing.json']);
+	});
+
+	it('moves the file of a dependency that has a new name', async () => {
+		await sync(manifestWith({ credentials: [credential('c1', 'confirmed-missing')] }));
+
+		await sync(
+			manifestWith({
+				credentials: [{ ...credential('c1', 'confirmed-missing'), name: 'Renamed' }],
+			}),
+		);
+
+		expect([...(await filesUnder(folder)).keys()]).toEqual(['credentials/renamed-c1/missing.json']);
 	});
 
 	it('keeps the file of a listed row that this Promote did not check, over the manifest', async () => {
@@ -141,7 +151,10 @@ describe('requirement reasons', () => {
 	});
 
 	it('replaces a reason file that is not valid', async () => {
-		const filePath = path.join(folder, requirementReasonPath('credential', 'c1'));
+		const filePath = path.join(
+			folder,
+			missingDependencyPath('credential', { id: 'c1', name: 'Name c1' }),
+		);
 		await mkdir(path.dirname(filePath), { recursive: true });
 		await writeFile(filePath, '{ not json');
 
@@ -156,16 +169,16 @@ describe('requirement reasons', () => {
 	});
 
 	it('encodes an id that is not safe in a path', () => {
-		expect(requirementReasonPath('credential', 'a/b')).toBe(
-			'requirements/missing/credentials/a.2Fb/reason.json',
+		expect(missingDependencyPath('credential', { id: 'a/b' })).toBe(
+			'credentials/credential-a.2Fb/missing.json',
 		);
 	});
 
 	it('throws a UserError for two files with the same kind and id', async () => {
-		const reason = { kind: 'credential', id: 'c1', reason: 'confirmed-missing' };
+		const reason = { id: 'c1', reason: 'confirmed-missing' };
 		const files = new Map([
-			['requirements/missing/credentials/c1/reason.json', Buffer.from(JSON.stringify(reason))],
-			['requirements/missing/credentials/copy/reason.json', Buffer.from(JSON.stringify(reason))],
+			['credentials/a-c1/missing.json', Buffer.from(JSON.stringify(reason))],
+			['credentials/b-c1/missing.json', Buffer.from(JSON.stringify(reason))],
 		]);
 
 		await expect(readRequirementReasons(new GitCommitPackageReader(files))).rejects.toThrow(

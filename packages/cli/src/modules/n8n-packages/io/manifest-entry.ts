@@ -97,7 +97,7 @@ export function agentMetadataFilePath(target: string): string {
 	return `${target}/agent-metadata.json`;
 }
 
-export function encodeIdSegment(id: string): string {
+function encodeIdSegment(id: string): string {
 	return id.replace(UNSAFE_ID_CHARACTER, (character) =>
 		Buffer.from(character).toString('hex').toUpperCase().replace(/../g, '.$&'),
 	);

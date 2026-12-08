@@ -569,14 +569,12 @@ describe('DerivedPackageReader', () => {
 			const result = await reader.read(
 				new GitCommitPackageReader(
 					files({
-						'requirements/missing/credentials/c1/reason.json': {
-							kind: 'credential',
+						'credentials/stripe-c1/missing.json': {
 							id: 'c1',
 							name: 'Stripe',
 							reason: 'confirmed-missing',
 						},
-						'requirements/missing/workflows/w9/reason.json': {
-							kind: 'workflow',
+						'workflows/sub-w9/missing.json': {
 							id: 'w9',
 							name: 'Sub',
 							reason: 'missing-on-source',
@@ -602,8 +600,7 @@ describe('DerivedPackageReader', () => {
 							name: 'Stripe',
 							type: 'githubApi',
 						},
-						'requirements/missing/credentials/c1/reason.json': {
-							kind: 'credential',
+						'credentials/stripe-c1/missing.json': {
 							id: 'c1',
 							reason: 'confirmed-missing',
 						},
@@ -625,8 +622,7 @@ describe('DerivedPackageReader', () => {
 								workflows: [{ id: 'w9', name: 'Old sub', reason: 'missing-on-source' }],
 							},
 						},
-						'requirements/missing/workflows/w9/reason.json': {
-							kind: 'workflow',
+						'workflows/workflow-w9/missing.json': {
 							id: 'w9',
 							reason: 'confirmed-missing',
 						},
@@ -648,14 +644,14 @@ describe('DerivedPackageReader', () => {
 			const read = reader.read(
 				new GitCommitPackageReader(
 					files({
-						'requirements/missing/credentials/c1/reason.json': { kind: 'credential', id: 'c1' },
+						'credentials/stripe-c1/missing.json': { id: 'c1' },
 					}),
 				),
 			);
 
 			await expect(read).rejects.toThrow(UserError);
 			await expect(read).rejects.toThrow(
-				'requirements/missing/credentials/c1/reason.json failed schema validation',
+				'credentials/stripe-c1/missing.json failed schema validation',
 			);
 		});
 	});
