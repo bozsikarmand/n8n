@@ -141,6 +141,7 @@ describe('step execution (integration)', () => {
 					executionStore: Object.create(stores.executionStore),
 					stepStore: Object.create(stores.stepStore),
 					executionViewStore: Object.create(stores.executionViewStore),
+					stepJournalStore: stores.stepJournalStore,
 				}),
 			},
 			// also how the test reaches the stores the runtime owns
@@ -1128,12 +1129,13 @@ describe('step execution (integration)', () => {
 	}
 
 	it('is idempotent across duplicate step:ready deliveries', async () => {
-		const { executionStore, stepStore } = createStores(dataSource);
+		const { executionStore, stepStore, stepJournalStore } = createStores(dataSource);
 		const execute = vi.fn().mockResolvedValue({ outputs: [[{ json: { n: 1 } }]] });
 		const orchestrationQueue = new InMemoryWorkQueue<OrchestrationMessage>();
 		const handler = new StepReadyHandler(
 			executionStore,
 			stepStore,
+			stepJournalStore,
 			orchestrationQueue,
 			{ v1StepExecutor: { execute } },
 			new LifecycleEventPublisherFactory(noopLifecycleEventPublisher),
