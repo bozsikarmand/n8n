@@ -39,7 +39,11 @@ import { PromotionChangeService } from '../promotion-change.service';
 import { PromotionSettingsService } from '../promotion-settings.service';
 import { PromotionWorkingDirectoryService } from '../promotion-working-directory.service';
 import { PromotionsService } from '../promotions.service';
-import { requirementReasonPath, type RequirementReasonKind } from '../requirement-reasons';
+import {
+	REQUIREMENT_REASONS_DIRECTORY,
+	requirementReasonPath,
+	type RequirementReasonKind,
+} from '../requirement-reasons';
 import { createFixtureGit } from './utils/git-remote-fixture';
 import {
 	createProjectEnvironment,
@@ -147,6 +151,22 @@ async function branchReason(
 	id: string,
 ): Promise<unknown> {
 	return jsonParse(await branchFile(remoteUrl, `n8n/${requirementReasonPath(kind, id)}`));
+}
+
+/** Removes a path from `main`, as a branch from before the reason files looks. */
+async function removeFromBranch(remoteUrl: string, filePath: string): Promise<void> {
+	const workingDir = await mkdtemp(path.join(tmpdir(), 'promote-branch-edit-'));
+	try {
+		await createFixtureGit().clone(remoteUrl, workingDir, ['--branch', 'main']);
+		const git = createFixtureGit(workingDir, {
+			config: ['user.name=Test', 'user.email=test@example.com'],
+		});
+		await git.rm(['-r', filePath]);
+		await git.commit(`Remove ${filePath}`);
+		await git.push('origin', 'main');
+	} finally {
+		await rm(workingDir, { recursive: true, force: true });
+	}
 }
 
 type RawRow = { id: string; reason?: string; usedBy: object[] };
@@ -539,6 +559,37 @@ describe('Missing dependencies of a project Promote', () => {
 		const after = await previewOf(owner, alpha.id);
 		expect(after.missingDependencies).toEqual([]);
 		expect(after.revision).not.toBe(before.revision);
+	}, 60_000);
+
+	it('keeps the reasons of a branch from before the reason files, and removes the reason of a dependency that a Promote drops', async () => {
+		const { credential, subWorkflow, caller } = await seedCrossProjectUse();
+		const { remoteUrl } = await connectNewRemote('legacy-reasons');
+		expectPushed(
+			await promoteSelection(owner, alpha.id, {
+				workflowIds: [caller.id],
+				confirmMissingDependencies: true,
+			}),
+		);
+		await removeFromBranch(remoteUrl, `n8n/${REQUIREMENT_REASONS_DIRECTORY}`);
+		expect(await branchTree(remoteUrl)).not.toContain(REQUIREMENT_REASONS_DIRECTORY);
+		expect(
+			byId((await branchManifest(remoteUrl)).requirements?.credentials, credential.id)?.reason,
+		).toBe('confirmed-missing');
+
+		// A Promote of another workflow does not check the rows of the caller. It writes their
+		// reasons from manifest.json as files.
+		const other = await createWorkflow({ name: 'Other', nodes: [], connections: {} }, alpha);
+		expectPushed(await promoteSelection(owner, alpha.id, { workflowIds: [other.id] }));
+		expect(await branchReason(remoteUrl, 'credential', credential.id)).toMatchObject({
+			reason: 'confirmed-missing',
+		});
+		expect(await branchReason(remoteUrl, 'workflow', subWorkflow.id)).toMatchObject({
+			reason: 'confirmed-missing',
+		});
+
+		await Container.get(WorkflowRepository).update(caller.id, { nodes: [] });
+		expectPushed(await promoteSelection(owner, alpha.id, { workflowIds: [caller.id] }));
+		expect(await branchTree(remoteUrl)).not.toContain(REQUIREMENT_REASONS_DIRECTORY);
 	}, 60_000);
 
 	it('shows a user without access to the other project only what the workflow shows, also in what the Promote writes', async () => {

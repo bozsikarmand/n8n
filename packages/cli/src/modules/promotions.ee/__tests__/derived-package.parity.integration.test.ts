@@ -184,7 +184,7 @@ describe('DerivedPackageReader parity with Promote export', () => {
 			const exported = options.check
 				? markRequirementRows(exportResult.manifest, options.check)
 				: exportResult.manifest;
-			await writeRequirementReasons(targetDir, exported);
+			await writeRequirementReasons(targetDir, { listed: exported, decided: exported });
 			const files = await collectFiles(targetDir);
 			files.set('manifest.json', Buffer.from(JSON.stringify({ packageFormatVersion: '1' })));
 

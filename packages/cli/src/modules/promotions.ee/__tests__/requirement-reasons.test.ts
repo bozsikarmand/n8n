@@ -1,5 +1,5 @@
 import { UserError } from '@n8n/errors';
-import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -41,9 +41,20 @@ describe('requirement reasons', () => {
 		await rm(folder, { recursive: true, force: true });
 	});
 
+	const credential = (id: string, reason?: 'confirmed-missing' | 'missing-on-source') => ({
+		id,
+		name: `Name ${id}`,
+		type: 'githubApi',
+		...(reason ? { reason } : {}),
+		usedBy,
+	});
+	const sync = async (listed: PackageManifest, decided = listed) =>
+		await writeRequirementReasons(folder, { listed, decided });
+	const reasonFiles = async () =>
+		await readRequirementReasons(new GitCommitPackageReader(await filesUnder(folder)));
+
 	it('writes one file for each row with a reason and reads them back', async () => {
-		await writeRequirementReasons(
-			folder,
+		await sync(
 			manifestWith({
 				credentials: [
 					{ id: 'c1', name: 'Stripe', type: 'stripeApi', reason: 'confirmed-missing', usedBy },
@@ -53,36 +64,79 @@ describe('requirement reasons', () => {
 			}),
 		);
 
-		const files = await filesUnder(folder);
-		expect([...files.keys()].sort()).toEqual([
+		expect([...(await filesUnder(folder)).keys()].sort()).toEqual([
 			'requirements/missing/credentials/c1/reason.json',
 			'requirements/missing/workflows/w9/reason.json',
 		]);
-		expect(await readRequirementReasons(new GitCommitPackageReader(files))).toEqual([
+		expect(await reasonFiles()).toEqual([
 			{ kind: 'credential', id: 'c1', name: 'Stripe', reason: 'confirmed-missing' },
 			{ kind: 'workflow', id: 'w9', reason: 'missing-on-source' },
 		]);
 	});
 
-	it('removes the file of a listed row without a reason and keeps unlisted files', async () => {
-		await writeRequirementReasons(
-			folder,
+	it('removes the file of a dependency that the branch no longer lists', async () => {
+		await sync(
 			manifestWith({
-				credentials: [
-					{ id: 'c1', name: 'A', type: 'githubApi', reason: 'confirmed-missing', usedBy },
-					{ id: 'c2', name: 'B', type: 'githubApi', reason: 'confirmed-missing', usedBy },
-				],
+				credentials: [credential('c1', 'confirmed-missing'), credential('c2', 'confirmed-missing')],
 			}),
 		);
 
-		// A selective push lists only the dependencies of its own workflows.
-		await writeRequirementReasons(
-			folder,
-			manifestWith({ credentials: [{ id: 'c1', name: 'A', type: 'githubApi', usedBy }] }),
-		);
+		await sync(manifestWith({ credentials: [credential('c2', 'confirmed-missing')] }));
 
 		expect([...(await filesUnder(folder)).keys()]).toEqual([
 			'requirements/missing/credentials/c2/reason.json',
+		]);
+	});
+
+	it('keeps the file of a listed row that this Promote did not check, over the manifest', async () => {
+		await sync(manifestWith({ credentials: [credential('c1', 'confirmed-missing')] }));
+
+		// The manifest lost the reason, for example in a merge that took one side.
+		await sync(
+			manifestWith({ credentials: [credential('c1'), credential('c2', 'missing-on-source')] }),
+			manifestWith({ credentials: [credential('c2', 'missing-on-source')] }),
+		);
+
+		expect(await reasonFiles()).toEqual([
+			{ kind: 'credential', id: 'c1', name: 'Name c1', reason: 'confirmed-missing' },
+			{ kind: 'credential', id: 'c2', name: 'Name c2', reason: 'missing-on-source' },
+		]);
+	});
+
+	it('uses the reason of this Promote for its own rows', async () => {
+		await sync(manifestWith({ credentials: [credential('c1', 'confirmed-missing')] }));
+
+		await sync(
+			manifestWith({ credentials: [credential('c1', 'confirmed-missing')] }),
+			manifestWith({ credentials: [credential('c1')] }),
+		);
+
+		expect(await reasonFiles()).toEqual([]);
+	});
+
+	it('writes a file for a manifest reason on a branch from before the reason files', async () => {
+		await sync(
+			manifestWith({ credentials: [credential('c1', 'confirmed-missing'), credential('c2')] }),
+			manifestWith({ credentials: [credential('c2')] }),
+		);
+
+		expect(await reasonFiles()).toEqual([
+			{ kind: 'credential', id: 'c1', name: 'Name c1', reason: 'confirmed-missing' },
+		]);
+	});
+
+	it('replaces a reason file that is not valid', async () => {
+		const filePath = path.join(folder, requirementReasonPath('credential', 'c1'));
+		await mkdir(path.dirname(filePath), { recursive: true });
+		await writeFile(filePath, '{ not json');
+
+		await sync(
+			manifestWith({ credentials: [credential('c1', 'missing-on-source')] }),
+			manifestWith({}),
+		);
+
+		expect(await reasonFiles()).toEqual([
+			{ kind: 'credential', id: 'c1', name: 'Name c1', reason: 'missing-on-source' },
 		]);
 	});
 

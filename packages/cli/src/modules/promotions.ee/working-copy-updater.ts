@@ -464,14 +464,16 @@ export class WorkingCopyUpdater {
 			await this.relocateBranchContainers(workFolder, moves);
 
 			await this.overlayDirectory(stagingFolder, workFolder, outOfScopeInStaging);
-			await writeRequirementReasons(workFolder, staging);
-			await writeImportManifest({
+			// The merged manifest says which dependencies the branch still needs. This push
+			// decides the reasons of its own rows, and the existing files keep the others.
+			const manifest = await writeImportManifest({
 				exportFolder: workFolder,
 				staging,
 				sourceId: this.instanceSettings.instanceId,
 				selectedWorkflowIds: selection.workflowIds,
 				containerMoves: moves,
 			});
+			await writeRequirementReasons(workFolder, { listed: manifest, decided: staging });
 
 			const backupPath = path.join(tempBase, `.${path.basename(exportFolder)}-bak-${randomUUID()}`);
 			await fs.rename(exportFolder, backupPath);

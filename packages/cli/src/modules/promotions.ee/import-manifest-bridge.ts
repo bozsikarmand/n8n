@@ -98,7 +98,7 @@ export async function writeImportManifest(options: {
 	selectedWorkflowIds?: readonly string[];
 	/** Container renames already applied to the export, so leftover targets resolve. */
 	containerMoves?: readonly ContainerMove[];
-}): Promise<void> {
+}): Promise<PackageManifest> {
 	const {
 		exportFolder,
 		staging,
@@ -124,6 +124,7 @@ export async function writeImportManifest(options: {
 	const manifest = packageManifestSchema.parse(written);
 
 	await fs.writeFile(path.join(exportFolder, MANIFEST_FILE), JSON.stringify(manifest, null, '\t'));
+	return manifest;
 }
 
 async function walkSnapshotCollections(

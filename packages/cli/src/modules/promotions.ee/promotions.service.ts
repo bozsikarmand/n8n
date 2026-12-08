@@ -328,7 +328,7 @@ export class PromotionsService {
 			if (manifest !== exportResult.manifest) {
 				await writeFile(path.join(stagingFolder, MANIFEST_FILE), formatEntityFile(manifest));
 			}
-			await writeRequirementReasons(stagingFolder, manifest);
+			await writeRequirementReasons(stagingFolder, { listed: manifest, decided: manifest });
 
 			// The lease can expire during the long export. Check before the package changes,
 			// because another operation can own the folder after that.

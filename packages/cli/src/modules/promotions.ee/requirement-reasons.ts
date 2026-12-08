@@ -10,6 +10,8 @@ import { encodeIdSegment } from '@/modules/n8n-packages/io/manifest-entry';
 import type { PackageManifest } from '@/modules/n8n-packages/spec/manifest.schema';
 import { packageRequirementReasonSchema } from '@/modules/n8n-packages/spec/requirements.schema';
 
+import { isMissing } from './promotion-working-directory.service';
+
 /**
  * Why the package does not hold a credential or workflow that it needs. Promote writes one
  * file for each such dependency, so two merge requests that each confirm a different one
@@ -47,7 +49,7 @@ export function requirementReasonPath(kind: RequirementReasonKind, id: string): 
 
 function reasonsOf(manifest: PackageManifest): Array<{
 	kind: RequirementReasonKind;
-	row: { id: string; name?: string; reason?: RequirementReason['reason'] };
+	row: ReasonRow;
 }> {
 	return [
 		...(manifest.requirements?.credentials ?? []).map((row) => ({
@@ -58,30 +60,87 @@ function reasonsOf(manifest: PackageManifest): Array<{
 	];
 }
 
+type ReasonRow = { id: string; name?: string; reason?: RequirementReason['reason'] };
+
+function reasonFileOf(kind: RequirementReasonKind, row: ReasonRow): RequirementReason | undefined {
+	if (row.reason === undefined) return undefined;
+	return {
+		kind,
+		id: row.id,
+		...(row.name !== undefined ? { name: row.name } : {}),
+		reason: row.reason,
+	};
+}
+
 /**
- * Writes a reason file for each credential and workflow row of `manifest` that has a reason,
- * and removes the file of a row without one. Files of dependencies that `manifest` does not
- * list stay, because a selective push does not own them.
+ * Brings the reason files of a package folder up to date and removes every other reason file.
+ * - `listed` holds the rows that the branch still needs. A dependency without a row loses its file.
+ * - `decided` holds the rows that this Promote checked. Their reason, or no reason, wins.
+ * - For any other listed row, an existing file wins over the reason in `listed`. The manifest
+ *   reason only fills in a file for a branch from before the reason files.
  */
 export async function writeRequirementReasons(
 	packageFolder: string,
-	manifest: PackageManifest,
+	{ listed, decided }: { listed: PackageManifest; decided: PackageManifest },
 ): Promise<void> {
-	for (const { kind, row } of reasonsOf(manifest)) {
-		const filePath = path.join(packageFolder, requirementReasonPath(kind, row.id));
-		if (row.reason === undefined) {
-			await fs.rm(filePath, { force: true });
-			continue;
-		}
-		const content: RequirementReason = {
-			kind,
-			id: row.id,
-			...(row.name !== undefined ? { name: row.name } : {}),
-			reason: row.reason,
-		};
+	const decidedByKey = new Map(
+		reasonsOf(decided).map(({ kind, row }) => [requirementReasonKey({ kind, id: row.id }), row]),
+	);
+	const existing = await readReasonFolder(packageFolder);
+
+	const keep = new Set<string>();
+	for (const { kind, row } of reasonsOf(listed)) {
+		const key = requirementReasonKey({ kind, id: row.id });
+		const decidedRow = decidedByKey.get(key);
+		const content = decidedRow
+			? reasonFileOf(kind, decidedRow)
+			: (existing.get(key) ?? reasonFileOf(kind, row));
+		if (content === undefined) continue;
+
+		const relativePath = requirementReasonPath(kind, row.id);
+		const filePath = path.join(packageFolder, relativePath);
 		await fs.mkdir(path.dirname(filePath), { recursive: true });
 		await fs.writeFile(filePath, formatEntityFile(content));
+		keep.add(relativePath);
 	}
+
+	for (const relativePath of existing.paths) {
+		if (!keep.has(relativePath))
+			await fs.rm(path.join(packageFolder, relativePath), { force: true });
+	}
+}
+
+/**
+ * The reason files in a package folder, by kind and id. A file that is not valid has no key, so
+ * it is only in `paths` and the caller removes it.
+ */
+async function readReasonFolder(
+	packageFolder: string,
+): Promise<{ paths: string[]; get: (key: string) => RequirementReason | undefined }> {
+	let entries: string[];
+	try {
+		entries = await fs.readdir(path.join(packageFolder, REQUIREMENT_REASONS_DIRECTORY), {
+			recursive: true,
+		});
+	} catch (error) {
+		if (isMissing(error)) return { paths: [], get: () => undefined };
+		throw error;
+	}
+
+	const paths: string[] = [];
+	const byKey = new Map<string, RequirementReason>();
+	for (const entry of entries) {
+		const relativePath = path.posix.join(
+			REQUIREMENT_REASONS_DIRECTORY,
+			entry.split(path.sep).join('/'),
+		);
+		if (path.posix.basename(relativePath) !== REASON_FILE) continue;
+		paths.push(relativePath);
+		const raw = await fs.readFile(path.join(packageFolder, relativePath), 'utf-8');
+		const parsed = requirementReasonSchema.safeParse(jsonParse(raw, { fallbackValue: null }));
+		if (parsed.success) byKey.set(requirementReasonKey(parsed.data), parsed.data);
+	}
+	return { paths, get: (key) => byKey.get(key) };
 }
 
 /** Reads every reason file of a package. A file that is not valid stops the read. */
