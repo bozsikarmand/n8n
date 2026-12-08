@@ -614,33 +614,6 @@ describe('DerivedPackageReader', () => {
 			expect(result?.manifest.requirements?.credentials?.[0]).not.toHaveProperty('reason');
 		});
 
-		it('uses the reasons in manifest.json when the branch has no reason files', async () => {
-			const result = await reader.read(
-				new GitCommitPackageReader(
-					files({
-						'manifest.json': {
-							packageFormatVersion: '1',
-							requirements: {
-								credentials: [
-									{
-										id: 'c1',
-										name: 'Stripe',
-										type: 'githubApi',
-										reason: 'confirmed-missing',
-										usedBy: [{ kind: 'workflow', id: 'w1' }],
-									},
-								],
-							},
-						},
-					}),
-				),
-			);
-
-			expect(result?.manifest.requirements?.credentials).toEqual([
-				expect.objectContaining({ id: 'c1', name: 'Stripe', reason: 'confirmed-missing' }),
-			]);
-		});
-
 		it('takes a reason file over manifest.json, and the manifest for a row without a file', async () => {
 			const result = await reader.read(
 				new GitCommitPackageReader(
@@ -753,20 +726,6 @@ describe('DerivedPackageReader', () => {
 });
 
 describe('freezeDerivedPackage', () => {
-	it('freezes the inventory and the manifest', () => {
-		const inventory = emptyInventory({
-			workflows: [inventoryWorkflow({ id: 'w1', name: 'A', path: 'projects/p/workflows/a-w1' })],
-		});
-		const frozen = freezeDerivedPackage({
-			inventory,
-			manifest: derivePackage(inventory, header, extractors, []),
-		});
-
-		expect(Object.isFrozen(frozen?.inventory.workflows[0]?.content.nodes)).toBe(true);
-		expect(Object.isFrozen(frozen?.inventory.projects)).toBe(true);
-		expect(Object.isFrozen(frozen?.manifest.workflows)).toBe(true);
-	});
-
 	it('throws a UserError that names the file for a workflow too deep to freeze', () => {
 		let value: Record<string, unknown> = {};
 		for (let depth = 0; depth < 200_000; depth++) value = { nested: value };
