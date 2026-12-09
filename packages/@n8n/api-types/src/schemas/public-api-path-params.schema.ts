@@ -3,7 +3,7 @@ import validator from 'validator';
 import { z } from 'zod';
 
 import { executionLimitPolicyScopeSchema } from './execution-limit-policy.schema';
-import { executionLimitPolicyIdSchema } from './execution-limit-settings.schema';
+import { executionLimitPolicyIdSchema } from './execution-limits.schema';
 import { promotionDirectionSchema } from '../dto/promotions/promotion-environment.dto';
 
 /**

@@ -1,4 +1,4 @@
-import { EXECUTION_LIMIT_MAX_EXECUTIONS_CEILING } from '../../../schemas/execution-limit-settings.schema';
+import { EXECUTION_LIMIT_MAX_EXECUTIONS_CEILING } from '../../../schemas/execution-limits.schema';
 import {
 	ExecutionUsageDto,
 	toExecutionUsage,

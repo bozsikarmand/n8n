@@ -3,7 +3,7 @@ import { z } from 'zod';
 import {
 	executionLimitMaxExecutionsSchema,
 	executionLimitPeriodUnitSchema,
-} from './execution-limit-settings.schema';
+} from './execution-limits.schema';
 
 export const executionLimitPolicySchema = z.object({
 	id: z.string(),

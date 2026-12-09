@@ -1,4 +1,4 @@
-import { executionLimitMaxExecutionsSchema } from '../execution-limit-settings.schema';
+import { executionLimitMaxExecutionsSchema } from '../execution-limits.schema';
 
 describe('executionLimitMaxExecutionsSchema', () => {
 	test('rejects null, because a project limit always has a value', () => {

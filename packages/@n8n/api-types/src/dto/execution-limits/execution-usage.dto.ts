@@ -5,7 +5,7 @@ import {
 	executionLimitMaxExecutionsSchema,
 	executionLimitPeriodUnitSchema,
 	type ExecutionLimitPeriodUnit,
-} from '../../schemas/execution-limit-settings.schema';
+} from '../../schemas/execution-limits.schema';
 import { Z } from '../../zod-class';
 
 const executionUsageShape = {

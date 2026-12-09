@@ -2,7 +2,7 @@ import '../../openapi-extend';
 import { z } from 'zod';
 
 import { executionLimitPolicySchema } from '../../schemas/execution-limit-policy.schema';
-import { executionLimitPolicyIdSchema } from '../../schemas/execution-limit-settings.schema';
+import { executionLimitPolicyIdSchema } from '../../schemas/execution-limits.schema';
 import { Z } from '../../zod-class';
 import { publicApiPaginationSchema } from '../pagination/pagination.dto';
 

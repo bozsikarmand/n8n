@@ -1230,7 +1230,7 @@ export {
 	executionLimitMaxExecutionsSchema,
 	executionLimitPeriodUnitSchema,
 	type ExecutionLimitPeriodUnit,
-} from './schemas/execution-limit-settings.schema';
+} from './schemas/execution-limits.schema';
 
 export {
 	AGENT_SAFE_TESTING_FLAG,
