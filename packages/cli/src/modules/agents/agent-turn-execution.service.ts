@@ -830,7 +830,7 @@ export class AgentTurnExecutionService {
 	 * The `onThreadTitle` callback of a recorded run. The SDK stores a generated
 	 * title beside the run. This copies it to the thread list as soon as it
 	 * exists, so open lists do not wait for the run to end. Every recorded run
-	 * must pass it: no other path copies the title to the thread list.
+	 * must pass it. The copy at the end of a run only repairs a failed write.
 	 */
 	threadTitleHandler(
 		context: { projectId: string; agentId: string; threadId: string },
