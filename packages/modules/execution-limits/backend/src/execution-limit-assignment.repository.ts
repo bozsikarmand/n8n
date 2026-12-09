@@ -1,4 +1,4 @@
-import type { ResolvedProjectLimit } from '@n8n/api-types';
+import type { ExecutionLimitPolicyScope, ResolvedProjectLimit } from '@n8n/api-types';
 import {
 	BaseRepository,
 	chunkIds,
@@ -11,10 +11,7 @@ import { DataSource, In, Not } from '@n8n/typeorm';
 import { v7 as uuidv7 } from 'uuid';
 
 import { ExecutionLimitPolicyAssignment } from './execution-limit-policy-assignment.entity';
-import {
-	ExecutionLimitPolicyScopeAssignment,
-	type ExecutionLimitPolicyScope,
-} from './execution-limit-policy-scope-assignment.entity';
+import { ExecutionLimitPolicyScopeAssignment } from './execution-limit-policy-scope-assignment.entity';
 import { ExecutionLimitPolicy } from './execution-limit-policy.entity';
 import type { ExecutionLimits, Page, PageRequest, ProjectOfPolicy } from './execution-limits.types';
 

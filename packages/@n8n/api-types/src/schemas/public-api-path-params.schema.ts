@@ -2,6 +2,7 @@ import '../openapi-extend';
 import validator from 'validator';
 import { z } from 'zod';
 
+import { executionLimitPolicyScopeSchema } from './execution-limit-policy.schema';
 import { executionLimitPolicyIdSchema } from './execution-limit-settings.schema';
 import { promotionDirectionSchema } from '../dto/promotions/promotion-environment.dto';
 
@@ -100,8 +101,8 @@ export const executionLimitPolicyIdParamSchema = executionLimitPolicyIdSchema.op
 	format: 'uuid',
 	param: { description: 'The ID of the execution limit policy.' },
 });
-export const executionLimitPolicyScopeParamSchema = z
-	.enum(['newProjects', 'personalProjects'])
+export const executionLimitPolicyScopeParamSchema = executionLimitPolicyScopeSchema
+	.extract(['newProjects', 'personalProjects'])
 	.openapi({
 		param: {
 			description:

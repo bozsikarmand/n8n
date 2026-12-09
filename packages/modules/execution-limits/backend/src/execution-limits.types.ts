@@ -1,14 +1,13 @@
 import type {
 	ExecutionLimitPeriodUnit,
-	ExecutionLimitPolicyAssignableScope,
+	ExecutionLimitPolicyScope,
+	ExecutionLimitPolicyValues,
 	ResolvedProjectLimit,
 } from '@n8n/api-types';
 import type { PublicApiCaller } from '@n8n/backend-services';
 
-import type { ExecutionLimitPolicyScope } from './execution-limit-policy-scope-assignment.entity';
-
 /** The limits of a shared policy or of one project. A `null` maximum means no limit. */
-export type ExecutionLimits = Omit<ResolvedProjectLimit, 'policy'>;
+export type ExecutionLimits = Pick<ExecutionLimitPolicyValues, 'periodUnit' | 'maxExecutions'>;
 
 /** What an admin sets on a shared policy. */
 export type SharedPolicyInput = ExecutionLimits & { name: string };
@@ -24,12 +23,6 @@ export type PageRequest = { offset: number; limit: number };
 
 /** One page of items, and the number of items on all pages. */
 export type Page<T> = { items: T[]; count: number };
-
-/** The scopes that a write can assign a policy to. */
-export type AssignablePolicyScope = Extract<
-	ExecutionLimitPolicyScope,
-	ExecutionLimitPolicyAssignableScope
->;
 
 /**
  * The limits that apply to a run of one project. `null` when that scope has no maximum.

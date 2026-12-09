@@ -207,6 +207,10 @@ export {
 	workflowIdParamSchema,
 	workflowVersionIdParamSchema,
 } from './schemas/public-api-path-params.schema';
+export type {
+	ExecutionLimitPolicyScope,
+	ExecutionLimitPolicyValues,
+} from './schemas/execution-limit-policy.schema';
 export {
 	folderNameSchema,
 	folderIdSchema,

@@ -1,7 +1,6 @@
+import type { ExecutionLimitPolicyScope } from '@n8n/api-types';
 import { WithCreatedAt } from '@n8n/db';
 import { Entity, Index, PrimaryColumn } from '@n8n/typeorm';
-
-export type ExecutionLimitPolicyScope = 'instance' | 'newProjects' | 'personalProjects';
 
 /** Applies one policy to a scope. A scope has one policy. The migration declares the foreign key. */
 @Entity('execution_limit_policy_scope_assignment')

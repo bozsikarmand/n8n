@@ -1,6 +1,10 @@
 import '../../openapi-extend';
 import { z } from 'zod';
 
+import {
+	executionLimitPolicySchema,
+	projectLimitSourceSchema,
+} from '../../schemas/execution-limit-policy.schema';
 import { Z } from '../../zod-class';
 import { publicApiPaginationSchema } from '../pagination/pagination.dto';
 import {
@@ -16,6 +20,7 @@ import {
 
 const NO_POLICY = 'Null when the project has no policy.';
 const usageShape = ExecutionUsageDto.schema.shape;
+const policyShape = executionLimitPolicySchema.shape;
 
 const projectUsageListItemShape = {
 	...usageShape,
@@ -37,17 +42,17 @@ const projectUsageListItemShape = {
 		description: 'The ID of the team project.',
 		example: 'a1B2c3D4e5F6g7H8',
 	}),
-	source: z.enum(['project', 'policy']).openapi({
+	source: projectLimitSourceSchema.exclude(['none']).openapi({
 		description:
 			'Where the limit of the project comes from: `project` (the limits of this project only) or `policy` (a named policy).',
 		example: 'policy',
 	}),
-	policyId: z.string().nullable().openapi({
+	policyId: policyShape.id.nullable().openapi({
 		format: 'uuid',
 		description: 'The ID of the named policy when `source` is `policy`, else null.',
 		example: '0195f3a2-8c41-7d2e-9b6a-3f1e2d4c5b6a',
 	}),
-	policyName: z.string().nullable().openapi({
+	policyName: policyShape.name.openapi({
 		description: 'The name of the named policy when `source` is `policy`, else null.',
 		example: 'Standard team',
 	}),
@@ -93,7 +98,7 @@ export class ProjectExecutionUsageDto extends Z.class({
 			'Executions left before the limit is reached, never below 0. Null when the policy has no maximum, or the project has no policy.',
 		example: 57_500,
 	}),
-	source: z.enum(['none', 'project', 'policy']).openapi({
+	source: projectLimitSourceSchema.openapi({
 		description:
 			'Where the limit of the project comes from: `none` (no policy), `project` (the limits of this project only) or `policy` (a named policy).',
 		example: 'policy',

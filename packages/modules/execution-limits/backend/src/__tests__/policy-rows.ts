@@ -1,3 +1,4 @@
+import type { ExecutionLimitPolicyScope } from '@n8n/api-types';
 import { ProjectRepository } from '@n8n/db';
 import { Container } from '@n8n/di';
 import { DataSource } from '@n8n/typeorm';
@@ -5,10 +6,7 @@ import { randomUUID } from 'node:crypto';
 
 import { ExecutionLimitPolicy } from '../execution-limit-policy.entity';
 import { ExecutionLimitPolicyAssignment } from '../execution-limit-policy-assignment.entity';
-import {
-	ExecutionLimitPolicyScopeAssignment,
-	type ExecutionLimitPolicyScope,
-} from '../execution-limit-policy-scope-assignment.entity';
+import { ExecutionLimitPolicyScopeAssignment } from '../execution-limit-policy-scope-assignment.entity';
 
 type PolicyFields = Pick<ExecutionLimitPolicy, 'name' | 'periodUnit' | 'maxExecutions'>;
 

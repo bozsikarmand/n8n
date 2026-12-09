@@ -1,4 +1,8 @@
-import type { PutProjectExecutionLimitDto, ResolvedProjectLimit } from '@n8n/api-types';
+import type {
+	ExecutionLimitPolicyAssignableScope,
+	PutProjectExecutionLimitDto,
+	ResolvedProjectLimit,
+} from '@n8n/api-types';
 import { isForeignKeyConstraintError, ProjectRepository, type OperationContext } from '@n8n/db';
 import { Service } from '@n8n/di';
 import { BadRequestError, NotFoundError } from '@n8n/errors';
@@ -12,7 +16,6 @@ import { ExecutionLimitPolicyRepository } from './execution-limit-policy.reposit
 import { resolveProjectPolicies, toProjectLimits } from './execution-limit-rules';
 import { ExecutionLimitWriter, unaudited } from './execution-limit.writer';
 import type {
-	AssignablePolicyScope,
 	ExecutionLimits,
 	LimitPolicySaved,
 	LimitWriteActor,
@@ -211,7 +214,7 @@ export class ExecutionLimitAssignmentService {
 	 */
 	async assignPolicyToScope(
 		policyId: string,
-		scope: AssignablePolicyScope,
+		scope: ExecutionLimitPolicyAssignableScope,
 		actor: LimitWriteActor,
 	): Promise<Pick<SharedPolicy, 'id' | 'name'>> {
 		return await this.writer.commit(actor, async (ctx) => {
@@ -238,14 +241,14 @@ export class ExecutionLimitAssignmentService {
 	}
 
 	async getScopePolicy(
-		scope: AssignablePolicyScope,
+		scope: ExecutionLimitPolicyAssignableScope,
 	): Promise<Pick<SharedPolicy, 'id' | 'name'> | null> {
 		const policy = await this.assignmentRepository.findScopePolicy(scope, {});
 		return policy?.name ? { id: policy.policyId, name: policy.name } : null;
 	}
 
 	async unassignPolicyFromScope(
-		scope: AssignablePolicyScope,
+		scope: ExecutionLimitPolicyAssignableScope,
 		actor: LimitWriteActor,
 	): Promise<void> {
 		await this.writer.commit(actor, async (ctx) => {
