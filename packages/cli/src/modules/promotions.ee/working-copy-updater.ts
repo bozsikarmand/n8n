@@ -15,7 +15,6 @@ import type { ManifestEntry, PackageManifest } from '@/modules/n8n-packages/spec
 import { containerMoves, isUnder, projectHolding, staleWorkflowTargets } from './branch-placement';
 import type { BranchLayout, ContainerMove } from './branch-placement';
 import { writeImportManifest } from './import-manifest-bridge';
-import { writeRequirementReasons } from './requirement-reasons';
 import { PromotionsWorkflowsMovedCrossProjectError } from './promotions-selective-push.error';
 
 const selectivePushOptionsSchema = z.object({
@@ -464,16 +463,13 @@ export class WorkingCopyUpdater {
 			await this.relocateBranchContainers(workFolder, moves);
 
 			await this.overlayDirectory(stagingFolder, workFolder, outOfScopeInStaging);
-			// The merged manifest says which dependencies the branch still needs. This push
-			// decides the reasons of its own rows, and the existing files keep the others.
-			const manifest = await writeImportManifest({
+			await writeImportManifest({
 				exportFolder: workFolder,
 				staging,
 				sourceId: this.instanceSettings.instanceId,
 				selectedWorkflowIds: selection.workflowIds,
 				containerMoves: moves,
 			});
-			await writeRequirementReasons(workFolder, { listed: manifest, decided: staging });
 
 			const backupPath = path.join(tempBase, `.${path.basename(exportFolder)}-bak-${randomUUID()}`);
 			await fs.rename(exportFolder, backupPath);

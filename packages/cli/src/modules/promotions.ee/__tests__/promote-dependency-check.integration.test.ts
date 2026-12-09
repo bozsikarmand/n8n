@@ -39,7 +39,6 @@ import { PromotionChangeService } from '../promotion-change.service';
 import { PromotionSettingsService } from '../promotion-settings.service';
 import { PromotionWorkingDirectoryService } from '../promotion-working-directory.service';
 import { PromotionsService } from '../promotions.service';
-import { MISSING_DEPENDENCY_FILE, type RequirementReasonKind } from '../requirement-reasons';
 import { createFixtureGit } from './utils/git-remote-fixture';
 import {
 	createProjectEnvironment,
@@ -139,44 +138,6 @@ async function headCommitMessage(remoteUrl: string): Promise<string> {
 
 async function branchFile(remoteUrl: string, filePath: string): Promise<string> {
 	return await createFixtureGit(remoteUrl).raw(['show', `main:${filePath}`]);
-}
-
-/** The paths of every reason file in a `git ls-tree -r` listing. */
-function missingFiles(tree: string): string[] {
-	return tree
-		.split('\n')
-		.map((line) => line.split('\t')[1] ?? '')
-		.filter((filePath) => filePath.endsWith(`/${MISSING_DEPENDENCY_FILE}`));
-}
-
-/** The reason file of a dependency, found by the id in its folder name. */
-async function branchReason(
-	remoteUrl: string,
-	kind: RequirementReasonKind,
-	id: string,
-): Promise<unknown> {
-	const collection = kind === 'credential' ? 'credentials' : 'workflows';
-	const filePath = missingFiles(await branchTree(remoteUrl)).find(
-		(candidate) => candidate.startsWith(`n8n/${collection}/`) && candidate.includes(`-${id}/`),
-	);
-	if (filePath === undefined) throw new Error(`No reason file for ${kind} ${id}`);
-	return jsonParse(await branchFile(remoteUrl, filePath));
-}
-
-/** Removes paths from `main`, as a branch from before the reason files looks. */
-async function removeFromBranch(remoteUrl: string, filePaths: string[]): Promise<void> {
-	const workingDir = await mkdtemp(path.join(tmpdir(), 'promote-branch-edit-'));
-	try {
-		await createFixtureGit().clone(remoteUrl, workingDir, ['--branch', 'main']);
-		const git = createFixtureGit(workingDir, {
-			config: ['user.name=Test', 'user.email=test@example.com'],
-		});
-		await git.rm(['-r', ...filePaths]);
-		await git.commit(`Remove ${filePaths.join(', ')}`);
-		await git.push('origin', 'main');
-	} finally {
-		await rm(workingDir, { recursive: true, force: true });
-	}
 }
 
 type RawRow = { id: string; reason?: string; usedBy: object[] };
@@ -349,10 +310,7 @@ describe('Missing dependencies of a project Promote', () => {
 		expect(byId(manifest.credentials, ownCredential.id)?.target).toMatch(
 			/^projects\/.+\/credentials\//,
 		);
-		// Only the reason file names the credential of Beta. The branch holds no credential file for it.
-		expect(reviewedTree).not.toMatch(
-			new RegExp(`credentials/[^/\\s]*${credential.id}/credential\\.json`),
-		);
+		expect(reviewedTree).not.toContain(credential.id);
 		// Only the rows of the confirmed entries say why the package does not hold them.
 		expect(manifest.requirements?.credentials).toHaveLength(2);
 		expect(byId(manifest.requirements?.credentials, credential.id)?.reason).toBe(
@@ -368,16 +326,6 @@ describe('Missing dependencies of a project Promote', () => {
 		const ownSubWorkflowRow = byId(manifest.requirements?.workflows, ownSubWorkflow.id);
 		expect(ownSubWorkflowRow).toMatchObject({ id: ownSubWorkflow.id });
 		expect(ownSubWorkflowRow).not.toHaveProperty('reason');
-		// The branch holds a reason file for each confirmed entry, and none for the others.
-		expect(await branchReason(direct.remoteUrl, 'credential', credential.id)).toMatchObject({
-			id: credential.id,
-			reason: 'confirmed-missing',
-		});
-		expect(await branchReason(direct.remoteUrl, 'workflow', subWorkflow.id)).toMatchObject({
-			reason: 'confirmed-missing',
-		});
-		expect(missingFiles(reviewedTree)).toHaveLength(2);
-		expect(missingFiles(reviewedTree).join('\n')).not.toContain(ownCredential.id);
 		expectNoTraceOf(beta, manifest, await headCommitMessage(direct.remoteUrl));
 	}, 60_000);
 
@@ -569,37 +517,6 @@ describe('Missing dependencies of a project Promote', () => {
 		const after = await previewOf(owner, alpha.id);
 		expect(after.missingDependencies).toEqual([]);
 		expect(after.revision).not.toBe(before.revision);
-	}, 60_000);
-
-	it('keeps the reasons of a branch from before the reason files, and removes the reason of a dependency that a Promote drops', async () => {
-		const { credential, subWorkflow, caller } = await seedCrossProjectUse();
-		const { remoteUrl } = await connectNewRemote('legacy-reasons');
-		expectPushed(
-			await promoteSelection(owner, alpha.id, {
-				workflowIds: [caller.id],
-				confirmMissingDependencies: true,
-			}),
-		);
-		await removeFromBranch(remoteUrl, missingFiles(await branchTree(remoteUrl)));
-		expect(missingFiles(await branchTree(remoteUrl))).toEqual([]);
-		expect(
-			byId((await branchManifest(remoteUrl)).requirements?.credentials, credential.id)?.reason,
-		).toBe('confirmed-missing');
-
-		// A Promote of another workflow does not check the rows of the caller. It writes their
-		// reasons from manifest.json as files.
-		const other = await createWorkflow({ name: 'Other', nodes: [], connections: {} }, alpha);
-		expectPushed(await promoteSelection(owner, alpha.id, { workflowIds: [other.id] }));
-		expect(await branchReason(remoteUrl, 'credential', credential.id)).toMatchObject({
-			reason: 'confirmed-missing',
-		});
-		expect(await branchReason(remoteUrl, 'workflow', subWorkflow.id)).toMatchObject({
-			reason: 'confirmed-missing',
-		});
-
-		await Container.get(WorkflowRepository).update(caller.id, { nodes: [] });
-		expectPushed(await promoteSelection(owner, alpha.id, { workflowIds: [caller.id] }));
-		expect(missingFiles(await branchTree(remoteUrl))).toEqual([]);
 	}, 60_000);
 
 	it('shows a user without access to the other project only what the workflow shows, also in what the Promote writes', async () => {
@@ -867,14 +784,6 @@ describe('Missing dependencies of an instance Promote', () => {
 		expect(manifest.requirements?.workflows).toEqual([
 			expect.objectContaining({ id: personalSubWorkflow.id, reason: 'confirmed-missing' }),
 		]);
-		expect(await branchReason(remoteUrl, 'credential', personalCredential.id)).toEqual({
-			id: personalCredential.id,
-			name: personalCredential.name,
-			reason: 'confirmed-missing',
-		});
-		expect(await branchReason(remoteUrl, 'workflow', personalSubWorkflow.id)).toMatchObject({
-			reason: 'confirmed-missing',
-		});
 		const message = await headCommitMessage(remoteUrl);
 		expect(message).toContain(
 			[

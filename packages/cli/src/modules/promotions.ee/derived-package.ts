@@ -41,13 +41,6 @@ import type {
 	PackageWorkflowRequirement,
 } from '@/modules/n8n-packages/spec/requirements.schema';
 
-import {
-	legacyRequirementReasons,
-	readRequirementReasons,
-	requirementReasonKey,
-	type RequirementReason,
-} from './requirement-reasons';
-
 export interface DerivedPackageHeader {
 	packageFormatVersion: '1';
 	sourceN8nVersion: string;
@@ -192,7 +185,6 @@ function extractFromWorkflows<T>(
 function deriveRequirements(
 	inventory: PackageDirectoryInventory,
 	extractors: RequirementExtractors,
-	reasons: RequirementReason[],
 ): PackageRequirements | undefined {
 	const credentialsById = new Map(
 		inventory.credentials.map(({ credential }) => [credential.id, credential]),
@@ -202,10 +194,6 @@ function deriveRequirements(
 	);
 	const workflowsById = new Map(inventory.workflows.map((workflow) => [workflow.id, workflow]));
 	const tagsById = new Map(inventory.tags.map(({ tag }) => [tag.id, tag]));
-	const reasonsByKey = new Map(reasons.map((reason) => [requirementReasonKey(reason), reason]));
-	// A reason applies only while the package does not hold the dependency.
-	const reasonOf = (kind: RequirementReason['kind'], id: string, packaged: boolean) =>
-		packaged ? undefined : reasonsByKey.get(requirementReasonKey({ kind, id }));
 
 	const credentialExtracted = extractFromWorkflows(inventory.workflows, (workflow) =>
 		extractors.credential.extractFromWorkflow({
@@ -222,12 +210,10 @@ function deriveRequirements(
 		...groupRequirementUsage(credentialExtracted, ({ credentialId }) => credentialId),
 	].map(([id, { usedBy }]) => {
 		const file = credentialsById.get(id);
-		const missing = reasonOf('credential', id, file !== undefined);
 		return {
 			id,
-			name: file?.name ?? missing?.name ?? id,
+			name: file?.name ?? id,
 			type: file?.type ?? credentialTypeById.get(id),
-			...(missing ? { reason: missing.reason } : {}),
 			usedBy,
 		};
 	});
@@ -265,12 +251,9 @@ function deriveRequirements(
 		...groupRequirementUsage(workflowExtracted, ({ referencedWorkflowId }) => referencedWorkflowId),
 	].map(([id, { usedBy }]) => {
 		const packaged = workflowsById.get(id);
-		const missing = reasonOf('workflow', id, packaged !== undefined);
-		const name = packaged?.name ?? missing?.name;
 		return {
 			id,
-			...(name !== undefined ? { name } : {}),
-			...(missing ? { reason: missing.reason } : {}),
+			...(packaged ? { name: packaged.name } : {}),
 			usedBy,
 		};
 	});
@@ -310,7 +293,6 @@ export function derivePackage(
 	inventory: PackageDirectoryInventory,
 	header: DerivedPackageHeader,
 	extractors: RequirementExtractors,
-	reasons: RequirementReason[],
 ): PackageManifest {
 	assertUniqueVariableIds(inventory);
 
@@ -369,7 +351,7 @@ export function derivePackage(
 		})),
 	);
 
-	const requirements = deriveRequirements(inventory, extractors, reasons);
+	const requirements = deriveRequirements(inventory, extractors);
 	const manifest = {
 		packageFormatVersion: header.packageFormatVersion,
 		sourceN8nVersion: header.sourceN8nVersion,
@@ -521,15 +503,6 @@ export class DerivedPackageReader {
 		}
 
 		const inventory = await this.inventoryReader.read(source, { includeTags: true });
-		// A reason file wins. A row without one keeps the reason in manifest.json, as on a branch
-		// from before the reason files. Promote writes the same rule, so a later push changes nothing.
-		const reasons = [
-			...new Map(
-				[...legacyRequirementReasons(wire), ...(await readRequirementReasons(source))].map(
-					(reason) => [requirementReasonKey(reason), reason],
-				),
-			).values(),
-		];
 		const header: DerivedPackageHeader = {
 			packageFormatVersion: FORMAT_VERSION,
 			sourceN8nVersion: getN8nVersion(),
@@ -538,17 +511,12 @@ export class DerivedPackageReader {
 
 		let manifest: PackageManifest;
 		try {
-			manifest = derivePackage(
-				inventory,
-				header,
-				{
-					credential: this.credentialExtractor,
-					dataTable: this.dataTableExtractor,
-					variable: this.variableExtractor,
-					tag: this.tagExtractor,
-				},
-				reasons,
-			);
+			manifest = derivePackage(inventory, header, {
+				credential: this.credentialExtractor,
+				dataTable: this.dataTableExtractor,
+				variable: this.variableExtractor,
+				tag: this.tagExtractor,
+			});
 		} catch (cause) {
 			// The entity schemas are looser than the manifest schema, for example a node
 			// credential with an empty type key passes `workflow.json` but not the requirement row.
