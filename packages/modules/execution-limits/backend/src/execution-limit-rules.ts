@@ -1,10 +1,9 @@
-import type { ExecutionLimitPeriodUnit } from '@n8n/api-types';
+import type { ExecutionLimitPeriodUnit, ResolvedProjectLimit } from '@n8n/api-types';
 
 import type { PolicyAssignmentRow, PolicyLimitsRow } from './execution-limit-assignment.repository';
 import type {
 	ExecutionLimitChange,
 	ExecutionLimits,
-	ProjectLimits,
 	SharedPolicyInput,
 } from './execution-limits.types';
 
@@ -56,13 +55,15 @@ export function isSamePolicy(a: SharedPolicyInput, b: SharedPolicyInput): boolea
 	return a.name === b.name && a.periodUnit === b.periodUnit && a.maxExecutions === b.maxExecutions;
 }
 
+type RankedPolicy = Pick<PolicyAssignmentRow, 'policyId' | 'periodUnit' | 'maxExecutions'>;
+
 const PERIOD_DAYS: Record<ExecutionLimitPeriodUnit, number> = {
 	day: 1,
 	week: 7,
 	month: 30,
 };
 
-export function toProjectLimits(row: PolicyLimitsRow): ProjectLimits {
+export function toProjectLimits(row: PolicyLimitsRow): ResolvedProjectLimit {
 	const { policyId, name, periodUnit, maxExecutions } = row;
 	return { periodUnit, maxExecutions, policy: { id: policyId, name } };
 }
@@ -92,10 +93,7 @@ export function resolveProjectPolicies(rows: PolicyAssignmentRow[]): {
  * A `null` maximum is no limit, so any number is lower. Between two equal rates, the shorter
  * period wins, then the lowest policy id.
  */
-export function isStricterPolicy(
-	a: { policyId: string; periodUnit: ExecutionLimitPeriodUnit; maxExecutions: number | null },
-	b: { policyId: string; periodUnit: ExecutionLimitPeriodUnit; maxExecutions: number | null },
-): boolean {
+export function isStricterPolicy(a: RankedPolicy, b: RankedPolicy): boolean {
 	if (a.maxExecutions === null && b.maxExecutions === null) return a.policyId < b.policyId;
 	if (a.maxExecutions === null) return false;
 	if (b.maxExecutions === null) return true;

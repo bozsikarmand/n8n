@@ -1,3 +1,4 @@
+import type { ProjectType } from '@n8n/api-types';
 import { LicenseState } from '@n8n/backend-common';
 import { EventService } from '@n8n/backend-services';
 import { createTeamProject, testDb, testModules } from '@n8n/backend-test-utils';
@@ -85,6 +86,8 @@ describe('ExecutionLimitsService', () => {
 	};
 	const assignments = () => Container.get(ExecutionLimitAssignmentRepository);
 	const reloadSnapshot = async () => await Container.get(ExecutionLimitsSnapshot).reload();
+	const readLimits = (projectId: string, projectType: ProjectType = 'team') =>
+		Container.get(ExecutionLimitsSnapshot).read(projectId, projectType);
 	const policyIdsOf = async (projectId: string) =>
 		(await assignments().findAssignmentsOfProjects([projectId], {})).map(
 			({ policyId }) => policyId,
@@ -175,18 +178,18 @@ describe('ExecutionLimitsService', () => {
 		});
 	});
 
-	describe('getApplicableLimits', () => {
+	describe('applicable limits', () => {
 		it('returns the saved instance limit from memory after each write', async () => {
 			const project = await createTeamProject();
 
 			await service.updateInstanceLimits({ periodUnit: 'day', maxExecutions: 1000 }, ACTOR);
-			expect(service.getApplicableLimits(project.id, 'team')).toEqual({
+			expect(readLimits(project.id)).toEqual({
 				instance: { periodUnit: 'day', maxExecutions: 1000 },
 				project: null,
 			});
 
 			await service.updateInstanceLimits({ periodUnit: 'month', maxExecutions: null }, ACTOR);
-			expect(service.getApplicableLimits(project.id, 'team')?.instance).toBeNull();
+			expect(readLimits(project.id)?.instance).toBeNull();
 		});
 
 		it('returns the limit of the policy of a project after a snapshot reload', async () => {
@@ -195,8 +198,8 @@ describe('ExecutionLimitsService', () => {
 
 			await reloadSnapshot();
 
-			expect(service.getApplicableLimits(limited.id, 'team')?.project?.maxExecutions).toBe(25);
-			expect(service.getApplicableLimits(free.id, 'team')?.project).toBeNull();
+			expect(readLimits(limited.id)?.project?.maxExecutions).toBe(25);
+			expect(readLimits(free.id)?.project).toBeNull();
 		});
 
 		it('applies the lowest policy of a project with two rows, and names that policy', async () => {
@@ -208,7 +211,7 @@ describe('ExecutionLimitsService', () => {
 
 			await reloadSnapshot();
 
-			expect(service.getApplicableLimits(project.id, 'team')?.project).toMatchObject({
+			expect(readLimits(project.id)?.project).toMatchObject({
 				maxExecutions: 20,
 				policy: { id: low, name: 'Low' },
 			});
@@ -220,7 +223,7 @@ describe('ExecutionLimitsService', () => {
 
 			await service.updateInstanceLimits({ periodUnit: 'month', maxExecutions: 100 }, ACTOR);
 
-			const limits = service.getApplicableLimits(project.id, 'team');
+			const limits = readLimits(project.id);
 			expect(limits?.instance?.maxExecutions).toBe(100);
 			expect(limits?.project?.maxExecutions).toBe(500);
 		});
@@ -458,8 +461,8 @@ describe('ExecutionLimitsService', () => {
 
 				await policyService.updatePolicy(policyId, { maxExecutions: 30 }, ACTOR);
 
-				expect(service.getApplicableLimits(first.id, 'team')?.project?.maxExecutions).toBe(30);
-				expect(service.getApplicableLimits(second.id, 'team')?.project?.maxExecutions).toBe(30);
+				expect(readLimits(first.id)?.project?.maxExecutions).toBe(30);
+				expect(readLimits(second.id)?.project?.maxExecutions).toBe(30);
 			});
 
 			it('renames a policy and keeps its maximum and its projects', async () => {
@@ -672,7 +675,7 @@ describe('ExecutionLimitsService', () => {
 
 				expect(await policyRows()).toHaveLength(1);
 				expect(await assignments().findAllAssignments({})).toHaveLength(1);
-				expect(service.getApplicableLimits(project.id, 'team')?.project).not.toBeNull();
+				expect(readLimits(project.id)?.project).not.toBeNull();
 			});
 
 			it('rejects a policy that the new-projects scope uses', async () => {
@@ -738,8 +741,8 @@ describe('ExecutionLimitsService', () => {
 
 			expect(await policyIdsOf(first.id)).toEqual([policyId]);
 			expect(await policyIdsOf(second.id)).toEqual([policyId]);
-			expect(service.getApplicableLimits(first.id, 'team')?.project?.maxExecutions).toBe(15);
-			expect(service.getApplicableLimits(second.id, 'team')?.project?.maxExecutions).toBe(15);
+			expect(readLimits(first.id)?.project?.maxExecutions).toBe(15);
+			expect(readLimits(second.id)?.project?.maxExecutions).toBe(15);
 		});
 
 		it('replaces both policies of a project that has two', async () => {
@@ -856,11 +859,11 @@ describe('ExecutionLimitsService', () => {
 
 			const announce = await deleteProjectLimits(project.id);
 			await Container.get(ProjectRepository).delete({ id: project.id });
-			expect(service.getApplicableLimits(project.id, 'team')?.project?.maxExecutions).toBe(10);
+			expect(readLimits(project.id)?.project?.maxExecutions).toBe(10);
 			await announce();
 
 			expect(await policyIdsOf(project.id)).toEqual([]);
-			expect(service.getApplicableLimits(project.id, 'team')?.project).toBeNull();
+			expect(readLimits(project.id)?.project).toBeNull();
 			expect(events).toEqual([]);
 			expect(await readAuditRows()).toEqual([]);
 		});
@@ -1578,15 +1581,15 @@ describe('ExecutionLimitsService', () => {
 
 			await assignmentService.assignPolicyToScope(policyId, 'personalProjects', ACTOR);
 
-			expect(service.getApplicableLimits(personal.id, 'personal')?.project).toMatchObject({
+			expect(readLimits(personal.id, 'personal')?.project).toMatchObject({
 				maxExecutions: 5,
 				policy: { id: policyId, name: 'Personal cap' },
 			});
-			expect(service.getApplicableLimits(team.id, 'team')?.project).toBeNull();
+			expect(readLimits(team.id)?.project).toBeNull();
 
 			await assignmentService.unassignPolicyFromScope('personalProjects', ACTOR);
 
-			expect(service.getApplicableLimits(personal.id, 'personal')?.project).toBeNull();
+			expect(readLimits(personal.id, 'personal')?.project).toBeNull();
 		});
 
 		it('updates the limit of personal projects when the assigned policy is updated', async () => {
@@ -1600,7 +1603,7 @@ describe('ExecutionLimitsService', () => {
 				ACTOR,
 			);
 
-			expect(service.getApplicableLimits(personal.id, 'personal')?.project).toMatchObject({
+			expect(readLimits(personal.id, 'personal')?.project).toMatchObject({
 				maxExecutions: 12,
 				policy: { id: policyId, name: 'Personal cap' },
 			});
@@ -1619,7 +1622,7 @@ describe('ExecutionLimitsService', () => {
 			await assignmentService.assignPolicyToNewProject(project.id);
 
 			expect(await policyIdsOf(project.id)).toEqual([policyId]);
-			expect(service.getApplicableLimits(project.id, 'team')?.project?.maxExecutions).toBe(10);
+			expect(readLimits(project.id)?.project?.maxExecutions).toBe(10);
 			expect(events).toEqual([]);
 			expect(await readAuditRows()).toEqual([]);
 		});
@@ -2267,7 +2270,7 @@ describe('ExecutionLimitsService', () => {
 
 				const { limits } = await service.getProjectUsage(projectId);
 
-				expect(limits).toEqual(service.getApplicableLimits(projectId, 'team')?.project);
+				expect(limits).toEqual(readLimits(projectId)?.project);
 				expect(limits).toMatchObject({ periodUnit: 'day', maxExecutions: 5 });
 			});
 
