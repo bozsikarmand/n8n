@@ -79,6 +79,12 @@ import {
 	readAwsBedrockEnvironment,
 	type AwsBedrockSignIn,
 } from './aws-bedrock-connection';
+import {
+	azureFoundryModelConfig,
+	readAzureFoundryCredential,
+	readAzureFoundryEnvironment,
+	type AzureFoundrySignIn,
+} from './azure-foundry-connection';
 import { InstanceAiCloudBrowserService } from './browser/instance-ai-cloud-browser.service';
 import {
 	CustomModelEndpointConnection,
@@ -202,6 +208,18 @@ function readGoogleVertexCredential(
 	return result.data;
 }
 
+/** Reads a connection that signs in with more than a key, with the checks of a run. Sends no request. */
+const MODEL_CONNECTION_READERS: Partial<
+	Record<string, (type: string, data: Record<string, unknown>) => unknown>
+> = {
+	aws: readAwsBedrockCredential,
+	awsAssumeRole: readAwsBedrockCredential,
+	googleVertexAiApi: (_type, data) => readGoogleVertexCredential(data),
+	customModelEndpointApi: (_type, data) => readCustomModelEndpoint(data),
+	azureOpenAiApi: readAzureFoundryCredential,
+	azureEntraCognitiveServicesOAuth2Api: readAzureFoundryCredential,
+};
+
 function validateModelCredential({
 	type,
 	data,
@@ -209,31 +227,16 @@ function validateModelCredential({
 	type: string;
 	data: Record<string, unknown>;
 }): void {
-	if (CREDENTIAL_TO_MODEL_PROVIDER[type] === 'aws-bedrock') {
-		if (type === 'aws') {
-			requireConnectionValue(type, data, 'accessKeyId');
-			requireConnectionValue(type, data, 'secretAccessKey');
-		}
-		try {
-			readAwsBedrockCredential(type, data);
-		} catch (error) {
-			throw new UnprocessableRequestError(ensureError(error).message);
-		}
-		return;
-	}
-	if (type === 'googleVertexAiApi') {
-		try {
-			readGoogleVertexCredential(data);
-		} catch (error) {
-			throw new UnprocessableRequestError(ensureError(error).message);
-		}
-		return;
+	if (type === 'aws') {
+		requireConnectionValue(type, data, 'accessKeyId');
+		requireConnectionValue(type, data, 'secretAccessKey');
 	}
 	// This type signs in with more than a key, so the URL is the one field that every login needs
-	if (type === 'customModelEndpointApi') {
-		requireHttpUrl(type, data, 'url');
+	if (type === 'customModelEndpointApi') requireHttpUrl(type, data, 'url');
+	const readConnection = MODEL_CONNECTION_READERS[type];
+	if (readConnection) {
 		try {
-			readCustomModelEndpoint(data);
+			readConnection(type, data);
 		} catch (error) {
 			throw new UnprocessableRequestError(ensureError(error).message);
 		}
@@ -423,7 +426,7 @@ export class InstanceAiSettingsService {
 
 	private warnedInvalidModelHeaders = false;
 
-	private warnedInvalidBedrockEnvironment = false;
+	private warnedInvalidModelEnvironment = false;
 
 	constructor(
 		globalConfig: GlobalConfig,
@@ -607,9 +610,10 @@ export class InstanceAiSettingsService {
 			envManaged: {
 				model: {
 					provider: modelConnectionEnvConfigured,
-					// A Bedrock model signs in and finds its endpoint with variables of its own
+					// A Bedrock model signs in and finds its endpoint with variables of its own.
+					// A Bedrock or Foundry model uses its sign-in variables only when they're complete.
 					apiKey:
-						modelProvider === 'aws-bedrock'
+						modelProvider === 'aws-bedrock' || modelProvider === 'azure-openai'
 							? modelConnectionEnvConfigured
 							: Boolean(c.modelApiKey.trim() || providerModelApiKeyConfigured),
 					baseUrl: Boolean(
@@ -1710,6 +1714,13 @@ export class InstanceAiSettingsService {
 				...readGoogleVertexCredential(data),
 			};
 		}
+		if (credentialProvider === 'azure-openai') {
+			return azureFoundryModelConfig(
+				readAzureFoundryCredential(credentialType, data),
+				modelName,
+				this.environmentModelApiFormat ?? savedApiFormat,
+			);
+		}
 
 		const urlField = URL_FIELD_MAP[credentialType];
 		const rawUrl = urlField ? data[urlField] : undefined;
@@ -1928,6 +1939,7 @@ export class InstanceAiSettingsService {
 			return this.hasVertexEnvironmentConnection(provider);
 		}
 		if (provider === 'aws-bedrock') return this.environmentBedrockSignIn() !== null;
+		if (provider === 'azure-openai') return this.environmentFoundrySignIn() !== null;
 		const providerApiKeyEnv = MODEL_PROVIDER_API_KEY_ENV.get(provider);
 		return Boolean(
 			this.config.modelApiKey.trim() ||
@@ -2024,6 +2036,15 @@ export class InstanceAiSettingsService {
 			};
 		}
 
+		if (id.startsWith('azure-openai/')) {
+			// Without a complete sign-in the config has no endpoint, and the model fails to start
+			return azureFoundryModelConfig(
+				this.environmentFoundrySignIn() ?? {},
+				this.extractModelName(id),
+				this.environmentModelApiFormat,
+			);
+		}
+
 		const headers = this.environmentModelHeaders();
 		if (modelUrl || modelApiKey || headers) {
 			return {
@@ -2065,7 +2086,7 @@ export class InstanceAiSettingsService {
 		const c = this.config;
 		if (!c.bedrockRegion.trim()) {
 			if (c.bedrockAccessKeyId.trim() || c.bedrockRoleArn.trim()) {
-				this.warnInvalidBedrockEnvironment(
+				this.warnInvalidModelEnvironment(
 					'N8N_INSTANCE_AI_BEDROCK_REGION is not set, so the other N8N_INSTANCE_AI_BEDROCK_* variables are ignored; falling back to saved settings',
 				);
 			}
@@ -2074,16 +2095,38 @@ export class InstanceAiSettingsService {
 		try {
 			return readAwsBedrockEnvironment(c, this.securityConfig.awsSystemCredentialsAccess);
 		} catch (error) {
-			this.warnInvalidBedrockEnvironment(
+			this.warnInvalidModelEnvironment(
 				`The N8N_INSTANCE_AI_BEDROCK_* variables are incomplete: ${ensureError(error).message}; falling back to saved settings`,
 			);
 			return null;
 		}
 	}
 
-	private warnInvalidBedrockEnvironment(message: string): void {
-		if (this.warnedInvalidBedrockEnvironment) return;
-		this.warnedInvalidBedrockEnvironment = true;
+	/** The Foundry sign-in from the environment. `null` without the variables, and when they're unusable. */
+	private environmentFoundrySignIn(): AzureFoundrySignIn | null {
+		const c = this.config;
+		const variables = [
+			c.modelUrl,
+			c.modelApiKey,
+			c.foundryTenantId,
+			c.foundryClientId,
+			c.foundryClientSecret,
+		];
+		if (!variables.some((value) => value.trim())) return null;
+		try {
+			return readAzureFoundryEnvironment(c);
+		} catch (error) {
+			this.warnInvalidModelEnvironment(
+				`The Microsoft Foundry variables are not usable: ${ensureError(error).message}; falling back to saved settings`,
+			);
+			return null;
+		}
+	}
+
+	/** One provider reads the model variables, so one warning is enough. */
+	private warnInvalidModelEnvironment(message: string): void {
+		if (this.warnedInvalidModelEnvironment) return;
+		this.warnedInvalidModelEnvironment = true;
 		Container.get(Logger).scoped('instance-ai').warn(message);
 	}
 
