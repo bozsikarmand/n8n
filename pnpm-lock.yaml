@@ -362,8 +362,8 @@ catalogs:
       specifier: ^0.6.0
       version: 0.6.0
     '@n8n/sandbox-client':
-      specifier: 1.5.0
-      version: 1.5.0
+      specifier: 1.6.0
+      version: 1.6.0
     '@n8n_io/ai-assistant-sdk':
       specifier: 1.27.0
       version: 1.27.0
@@ -1349,7 +1349,7 @@ importers:
         version: link:../client-oauth2
       '@n8n/sandbox-client':
         specifier: 'catalog:'
-        version: 1.5.0(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)
+        version: 1.6.0(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)
       '@n8n/utils':
         specifier: workspace:*
         version: link:../utils
@@ -8052,6 +8052,9 @@ importers:
       '@n8n/constants':
         specifier: workspace:*
         version: link:../../../@n8n/constants
+      '@n8n/decorators':
+        specifier: workspace:*
+        version: link:../../../@n8n/decorators
       '@n8n/di':
         specifier: workspace:*
         version: link:../../../@n8n/di
@@ -8060,7 +8063,7 @@ importers:
         version: link:../../../@n8n/errors
       '@n8n/sandbox-client':
         specifier: 'catalog:'
-        version: 1.5.0(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)
+        version: 1.6.0(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)
       '@n8n/utils':
         specifier: workspace:*
         version: link:../../../@n8n/utils
@@ -14553,8 +14556,8 @@ packages:
     resolution: {integrity: sha512-qmDvJIjcNsZ6tXWy2G9yuCgMPTTn35GMA3dPpSLm7QJVpbQzYdw0ALy1bKoivXnEM3U93/OrK+/M719b+fg84Q==}
     engines: {node: '>=18'}
 
-  '@n8n/sandbox-client@1.5.0':
-    resolution: {integrity: sha512-NxUgN1ObnkFW3EeIvMNLtsdk8EG8MqBeFlhomeUUtH3Wrydcv79crOoRKxSMmdTtLCWEf5QgqKLLrMR2HTg4Dg==}
+  '@n8n/sandbox-client@1.6.0':
+    resolution: {integrity: sha512-3u6K/8FC6diazBEpCQTj8dAfrBN0S0Wry13k0ClHM7YukLaDvWB7uUhv5J9ZKYbOCaFGrG1lj7r4ENO/siTm7w==}
     engines: {node: '>=22.16', pnpm: '>=12.3.4'}
 
   '@n8n_io/ai-assistant-sdk@1.27.0':
@@ -22269,6 +22272,7 @@ packages:
   glob@13.0.6:
     resolution: {integrity: sha512-Wjlyrolmm8uDpm/ogGyXZXb1Z+Ca2B8NbJwqBVg0axK9GbBeoS7yGV6vjXnYdGm6X53iehEuxxbyiKp8QmN4Vw==}
     engines: {node: 18 || 20 || >=22}
+    deprecated: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
 
   glob@9.3.5:
     resolution: {integrity: sha512-e1LleDykUz2Iu+MTYdkSsuWX8lvAjAcs0Xef0lNIu0S2wOAzuTxCJtcd9S3cijlwYF18EsU3rzb8jPVobxDh9Q==}
@@ -33396,7 +33400,7 @@ snapshots:
       outvariant: 1.4.3
       strict-event-emitter: 0.5.1
 
-  '@n8n/sandbox-client@1.5.0(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)':
+  '@n8n/sandbox-client@1.6.0(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)':
     dependencies:
       axios: 1.20.0(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)
     transitivePeerDependencies:
